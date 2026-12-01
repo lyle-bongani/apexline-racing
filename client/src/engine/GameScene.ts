@@ -22,8 +22,14 @@ import { RendererManager } from './RendererManager.js';
 import { TrackBuilder } from './TrackBuilder.js';
 
 interface SnapshotSample {
-  time: number;
+  serverMs: number;
+  recvTime: number;
   vehicles: Map<number, VehicleNetState>;
+}
+
+interface PendingInputFrame {
+  seq: number;
+  input: ControlInput;
 }
 
 export class GameScene {
@@ -31,6 +37,8 @@ export class GameScene {
   public readonly chaseCam = new ChaseCamera();
   public currentTrackId: TrackId = 'sunset-circuit';
   public trackData: TrackGeometryData;
+  public desktopAutoGas = true;
+  public pingMs = 40;
 
   private trackBuilder: TrackBuilder | null = null;
   private powerUpSystem: PowerUpSystem | null = null;
@@ -41,10 +49,18 @@ export class GameScene {
   private localSlot = 0;
   private totalLaps = 3;
   private elapsedMs = 0;
+  private phonePaired = false;
 
   private localCar: VehicleNetState | null = null;
   private predictedCar: VehicleNetState | null = null;
+  private pendingInputs: PendingInputFrame[] = [];
+  private visualErrX = 0;
+  private visualErrY = 0;
+  private visualErrZ = 0;
+
   private snapshots: SnapshotSample[] = [];
+  private scratchStates = new Map<number, VehicleNetState>();
+  private serverClockOffset: number | null = null;
   private latestPowerUps: PowerUpNodeState[] = [];
   private latestProjectiles: ProjectileState[] = [];
 
@@ -55,13 +71,13 @@ export class GameScene {
   private inputSeq = 0;
   private physicsAccum = 0;
   private lastFrameTime = performance.now();
+  private lastHudUpdateAt = 0;
+  private lastInputSentAt = 0;
   private rafId = 0;
   private lobbySlotsRef: LobbyState['slots'] = [];
 
   public onLocalTelemetry?: (car: VehicleNetState, usingPhone: boolean) => void;
   public onSendInput?: (input: ControlInput) => void;
-
-  private lastInputSentAt = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.rendererMgr = new RendererManager(canvas);
@@ -74,7 +90,13 @@ export class GameScene {
   private bindKeyboard(): void {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.clearKeys);
+    document.addEventListener('visibilitychange', this.clearKeys);
   }
+
+  private clearKeys = (): void => {
+    this.keysDown.clear();
+  };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
@@ -88,7 +110,11 @@ export class GameScene {
     this.keysDown.delete(e.code);
   };
 
-  private readKeyboardInput(): ControlInput {
+  setAutoGas(on: boolean): void {
+    this.desktopAutoGas = on;
+  }
+
+  private readKeyboardInput(): { input: ControlInput; kbActive: boolean } {
     const left = this.keysDown.has('ArrowLeft') || this.keysDown.has('KeyA') ? 1 : 0;
     const right = this.keysDown.has('ArrowRight') || this.keysDown.has('KeyD') ? 1 : 0;
     const up = this.keysDown.has('ArrowUp') || this.keysDown.has('KeyW') ? 1 : 0;
@@ -97,14 +123,22 @@ export class GameScene {
     const usePowerUp = this.keyboardInput.usePowerUp;
     this.keyboardInput.usePowerUp = false;
 
+    const steer = right - left;
+    const kbActive = steer !== 0 || up !== 0 || down !== 0 || boost || usePowerUp;
+    const throttle = down > 0 ? 0 : this.desktopAutoGas || up > 0 ? 1 : 0;
+
     return {
-      seq: ++this.inputSeq,
-      steer: right - left,
-      throttle: up,
-      brake: down,
-      boost,
-      usePowerUp,
-      timestamp: Date.now()
+      kbActive,
+      input: {
+        seq: ++this.inputSeq,
+        steer,
+        throttle,
+        brake: down,
+        boost,
+        usePowerUp,
+        autoGas: this.desktopAutoGas,
+        timestamp: Date.now()
+      }
     };
   }
 
@@ -145,12 +179,19 @@ export class GameScene {
     this.localSlot = localSlot;
     this.totalLaps = lobby.totalLaps;
     this.lobbySlotsRef = lobby.slots;
+    const mySlot = lobby.slots.find((s) => s.slot === localSlot);
+    this.phonePaired = Boolean(mySlot?.hasController);
+
     if (lobby.trackId !== this.currentTrackId) {
       this.loadTrack(lobby.trackId);
     }
     if (lobby.phase === 'lobby') {
       this.phase = 'lobby';
       this.clearCars();
+    } else if (lobby.phase === 'racing') {
+      this.phase = 'racing';
+    } else if (lobby.phase === 'countdown') {
+      this.phase = 'countdown';
     }
   }
 
@@ -161,6 +202,7 @@ export class GameScene {
         this.rendererMgr.scene.remove(inst.root);
         inst.dispose();
         this.carVisuals.delete(slot);
+        this.scratchStates.delete(slot);
       }
     }
 
@@ -174,6 +216,7 @@ export class GameScene {
         );
         this.rendererMgr.scene.add(inst.root);
         this.carVisuals.set(v.slot, inst);
+        this.scratchStates.set(v.slot, { ...v });
       }
     }
   }
@@ -184,9 +227,15 @@ export class GameScene {
       inst.dispose();
     }
     this.carVisuals.clear();
+    this.scratchStates.clear();
     this.snapshots = [];
+    this.pendingInputs = [];
+    this.serverClockOffset = null;
     this.predictedCar = null;
     this.localCar = null;
+    this.visualErrX = 0;
+    this.visualErrY = 0;
+    this.visualErrZ = 0;
   }
 
   onCountdown(vehicles: VehicleNetState[], trackId: TrackId, totalLaps: number): void {
@@ -196,6 +245,11 @@ export class GameScene {
     this.totalLaps = totalLaps;
     this.phase = 'countdown';
     this.snapshots = [];
+    this.pendingInputs = [];
+    this.serverClockOffset = null;
+    this.visualErrX = 0;
+    this.visualErrY = 0;
+    this.visualErrZ = 0;
     this.ensureCars(vehicles);
 
     const mine = vehicles.find((v) => v.slot === this.localSlot) ?? vehicles[0];
@@ -239,6 +293,16 @@ export class GameScene {
     this.latestProjectiles = projectiles;
     this.ensureCars(vehicles);
 
+    const recvTime = performance.now();
+    const measuredOffset = recvTime - elapsedMs;
+    if (this.serverClockOffset === null) {
+      this.serverClockOffset = measuredOffset;
+    } else {
+      // Smoothly track clock drift while filtering out jitter spikes
+      const diff = measuredOffset - this.serverClockOffset;
+      this.serverClockOffset += diff * (diff < 0 ? 0.2 : 0.08);
+    }
+
     const map = new Map<number, VehicleNetState>();
     for (const v of vehicles) {
       map.set(v.slot, v);
@@ -246,36 +310,51 @@ export class GameScene {
         this.localCar = v;
         if (!this.predictedCar) {
           this.predictedCar = { ...v };
-        } else {
-          // Smooth reconciliation toward authoritative server state
-          const err = Math.hypot(v.x - this.predictedCar.x, v.z - this.predictedCar.z);
-          if (err > 8) {
-            this.predictedCar = { ...v };
-          } else {
-            const blend = 0.24;
-            this.predictedCar.x += (v.x - this.predictedCar.x) * blend;
-            this.predictedCar.y += (v.y - this.predictedCar.y) * 0.35;
-            this.predictedCar.z += (v.z - this.predictedCar.z) * blend;
-            this.predictedCar.vx += (v.vx - this.predictedCar.vx) * 0.3;
-            this.predictedCar.vy += (v.vy - this.predictedCar.vy) * 0.35;
-            this.predictedCar.vz += (v.vz - this.predictedCar.vz) * 0.3;
-            this.predictedCar.nitro = v.nitro;
-            this.predictedCar.heldPowerUp = v.heldPowerUp;
-            this.predictedCar.shieldTimer = v.shieldTimer;
-            this.predictedCar.stunTimer = v.stunTimer;
-            this.predictedCar.lap = v.lap;
-            this.predictedCar.checkpoint = v.checkpoint;
-            this.predictedCar.rank = v.rank;
-            this.predictedCar.finished = v.finished;
-            this.predictedCar.finishTimeMs = v.finishTimeMs;
-            this.predictedCar.boostPadTimer = v.boostPadTimer;
+        } else if (!this.phonePaired) {
+          // Sequence-based reconciliation: replay unacknowledged local inputs over server state
+          while (this.pendingInputs.length > 0 && this.pendingInputs[0].seq <= v.lastInputSeq) {
+            this.pendingInputs.shift();
           }
+
+          const prevX = this.predictedCar.x + this.visualErrX;
+          const prevY = this.predictedCar.y + this.visualErrY;
+          const prevZ = this.predictedCar.z + this.visualErrZ;
+
+          const reconciled: VehicleNetState = { ...v };
+          for (let i = 0; i < this.pendingInputs.length; i++) {
+            stepVehiclePhysics(
+              reconciled,
+              this.pendingInputs[i].input,
+              this.trackData,
+              FIXED_DT,
+              this.totalLaps,
+              elapsedMs
+            );
+          }
+
+          const dx = prevX - reconciled.x;
+          const dy = prevY - reconciled.y;
+          const dz = prevZ - reconciled.z;
+          const errDist = Math.hypot(dx, dz);
+
+          if (errDist < 16) {
+            // Absorb small residual divergence into visual error offset (zero snap!)
+            const clampScale = errDist > 4 ? 4 / errDist : 1;
+            this.visualErrX = dx * clampScale;
+            this.visualErrY = Math.max(-2, Math.min(2, dy));
+            this.visualErrZ = dz * clampScale;
+          } else {
+            this.visualErrX = 0;
+            this.visualErrY = 0;
+            this.visualErrZ = 0;
+          }
+          this.predictedCar = reconciled;
         }
       }
     }
 
-    this.snapshots.push({ time: performance.now(), vehicles: map });
-    if (this.snapshots.length > 6) {
+    this.snapshots.push({ serverMs: elapsedMs, recvTime, vehicles: map });
+    if (this.snapshots.length > 14) {
       this.snapshots.shift();
     }
   }
@@ -286,7 +365,7 @@ export class GameScene {
       this.chaseCam.triggerShake(0.65);
     }
     if ((ev.type === 'emp_hit' || ev.type === 'ramp_launch') && ev.slot === this.localSlot) {
-      this.chaseCam.triggerShake(ev.type === 'emp_hit' ? 0.85 : 0.3);
+      this.chaseCam.triggerShake(ev.type === 'emp_hit' ? 0.85 : 0.28);
     }
   }
 
@@ -295,22 +374,64 @@ export class GameScene {
     const latest = this.snapshots[this.snapshots.length - 1];
     const list: VehicleNetState[] = [];
     for (const [slot, v] of latest.vehicles.entries()) {
-      list.push(slot === this.localSlot && this.predictedCar ? this.predictedCar : v);
+      list.push(slot === this.localSlot && !this.phonePaired && this.predictedCar ? this.predictedCar : v);
     }
     return list;
   }
 
-  private getEffectiveInput(): { input: ControlInput; usingPhone: boolean } {
-    const phoneActive =
-      this.phoneInput !== null && performance.now() - this.phoneInputTimestamp < 800;
-    const kb = this.readKeyboardInput();
-    const kbActive =
-      kb.steer !== 0 || kb.throttle !== 0 || kb.brake !== 0 || kb.boost || kb.usePowerUp;
+  private sampleInterpolatedCar(slot: number, targetServerMs: number): VehicleNetState | null {
+    if (this.snapshots.length === 0) return null;
 
-    if (kbActive || !phoneActive || !this.phoneInput) {
-      return { input: kb, usingPhone: false };
+    let snapA: SnapshotSample | null = null;
+    let snapB: SnapshotSample | null = null;
+    for (let i = 0; i < this.snapshots.length; i++) {
+      if (this.snapshots[i].serverMs <= targetServerMs) {
+        snapA = this.snapshots[i];
+      } else {
+        snapB = this.snapshots[i];
+        break;
+      }
     }
-    return { input: this.phoneInput, usingPhone: true };
+
+    let scratch = this.scratchStates.get(slot);
+    if (!scratch) return null;
+
+    if (snapA && snapB) {
+      const a = snapA.vehicles.get(slot);
+      const b = snapB.vehicles.get(slot);
+      if (a && b) {
+        const span = Math.max(1, snapB.serverMs - snapA.serverMs);
+        const alpha = Math.max(0, Math.min(1, (targetServerMs - snapA.serverMs) / span));
+        Object.assign(scratch, b);
+        scratch.x = a.x + (b.x - a.x) * alpha;
+        scratch.y = a.y + (b.y - a.y) * alpha;
+        scratch.z = a.z + (b.z - a.z) * alpha;
+        scratch.yaw = a.yaw + Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw)) * alpha;
+        scratch.pitch = a.pitch + (b.pitch - a.pitch) * alpha;
+        scratch.roll = a.roll + (b.roll - a.roll) * alpha;
+        scratch.speed = a.speed + (b.speed - a.speed) * alpha;
+        return scratch;
+      }
+      if (b) {
+        Object.assign(scratch, b);
+        return scratch;
+      }
+      if (a) {
+        Object.assign(scratch, a);
+        return scratch;
+      }
+    }
+
+    const latest = snapA ?? this.snapshots[this.snapshots.length - 1];
+    const lastState = latest.vehicles.get(slot);
+    if (!lastState) return null;
+
+    // Bounded short velocity extrapolation (<= 120ms) prevents freezes on packet jitter
+    const extrapSec = Math.max(0, Math.min(0.12, (targetServerMs - latest.serverMs) / 1000));
+    Object.assign(scratch, lastState);
+    scratch.x += lastState.vx * extrapSec;
+    scratch.z += lastState.vz * extrapSec;
+    return scratch;
   }
 
   private loop = (): void => {
@@ -326,74 +447,82 @@ export class GameScene {
       return;
     }
 
-    const { input, usingPhone } = this.getEffectiveInput();
+    const { input: kbInput, kbActive } = this.readKeyboardInput();
+    const phoneActive = this.phonePaired && !kbActive;
+    const activeInput =
+      phoneActive && this.phoneInput && now - this.phoneInputTimestamp < 2000
+        ? this.phoneInput
+        : kbInput;
 
-    // Send keyboard input to server at 30Hz when not driven by phone
-    if (this.phase === 'racing' && !usingPhone && this.onSendInput && now - this.lastInputSentAt >= 33) {
-      this.lastInputSentAt = now;
-      this.onSendInput(input);
-    }
-
-    // Local fixed-timestep prediction for local car
-    if (this.phase === 'racing' && this.predictedCar) {
+    // Client-side fixed-timestep prediction only when driving on desktop keyboard
+    if (this.phase === 'racing' && !phoneActive && this.predictedCar) {
       this.physicsAccum += dt;
+      let lastSteppedSeq = kbInput.seq;
       while (this.physicsAccum >= FIXED_DT) {
         this.physicsAccum -= FIXED_DT;
+        const stepIn: ControlInput = { ...kbInput, seq: ++this.inputSeq };
+        lastSteppedSeq = stepIn.seq;
         stepVehiclePhysics(
           this.predictedCar,
-          input,
+          stepIn,
           this.trackData,
           FIXED_DT,
           this.totalLaps,
           this.elapsedMs
         );
+        this.pendingInputs.push({ seq: stepIn.seq, input: stepIn });
+        if (this.pendingInputs.length > 60) {
+          this.pendingInputs.shift();
+        }
+      }
+      // Transmit latest desktop input at clean 30Hz (or immediately on power-up)
+      if (this.onSendInput && (now - this.lastInputSentAt >= 33 || kbInput.usePowerUp)) {
+        this.lastInputSentAt = now;
+        this.onSendInput({ ...kbInput, seq: lastSteppedSeq });
       }
     }
 
-    // Interpolate remote cars (~90ms render buffer)
-    const renderTime = now - 90;
-    let snapA: SnapshotSample | null = null;
-    let snapB: SnapshotSample | null = null;
-    for (let i = 0; i < this.snapshots.length; i++) {
-      if (this.snapshots[i].time <= renderTime) snapA = this.snapshots[i];
-      else {
-        snapB = this.snapshots[i];
-        break;
-      }
-    }
-    if (!snapA && this.snapshots.length > 0) snapA = this.snapshots[0];
+    // Smoothly decay visual reconciliation error
+    const errDecay = Math.exp(-11 * dt);
+    this.visualErrX *= errDecay;
+    this.visualErrY *= errDecay;
+    this.visualErrZ *= errDecay;
+
+    // Adaptive interpolation timestamp based on server clock & RTT
+    const interpDelayMs = Math.max(85, Math.min(180, this.pingMs * 0.45 + 75));
+    const targetServerMs =
+      this.serverClockOffset !== null ? now - this.serverClockOffset - interpDelayMs : this.elapsedMs;
+
+    let focusCar: VehicleNetState | null = null;
 
     for (const [slot, inst] of this.carVisuals.entries()) {
       let drawState: VehicleNetState | null = null;
-      if (slot === this.localSlot && this.predictedCar) {
-        drawState = this.predictedCar;
-      } else if (snapA && snapB) {
-        const a = snapA.vehicles.get(slot);
-        const b = snapB.vehicles.get(slot);
-        if (a && b) {
-          const alpha = Math.max(0, Math.min(1, (renderTime - snapA.time) / Math.max(1, snapB.time - snapA.time)));
-          drawState = {
-            ...b,
-            x: a.x + (b.x - a.x) * alpha,
-            y: a.y + (b.y - a.y) * alpha,
-            z: a.z + (b.z - a.z) * alpha,
-            yaw: a.yaw + Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw)) * alpha,
-            pitch: a.pitch + (b.pitch - a.pitch) * alpha,
-            roll: a.roll + (b.roll - a.roll) * alpha
-          };
+
+      if (slot === this.localSlot && !phoneActive && this.predictedCar) {
+        let scratch = this.scratchStates.get(slot);
+        if (!scratch) {
+          scratch = { ...this.predictedCar };
+          this.scratchStates.set(slot, scratch);
         } else {
-          drawState = b ?? a ?? null;
+          Object.assign(scratch, this.predictedCar);
         }
-      } else if (snapA) {
-        drawState = snapA.vehicles.get(slot) ?? null;
+        scratch.x += this.visualErrX;
+        scratch.y += this.visualErrY;
+        scratch.z += this.visualErrZ;
+        drawState = scratch;
+      } else {
+        drawState = this.sampleInterpolatedCar(slot, targetServerMs);
+        if (!drawState && slot === this.localSlot) {
+          drawState = this.predictedCar ?? this.localCar;
+        }
       }
 
       if (drawState) {
-        const braking = slot === this.localSlot ? input.brake > 0.2 : drawState.drifting;
+        if (slot === this.localSlot) focusCar = drawState;
+        const braking = slot === this.localSlot ? activeInput.brake > 0.2 : drawState.drifting;
         this.carFactory.updateVisuals(inst, drawState, dt, braking);
 
-        // Spawn pooled particles for boost flames / drift smoke
-        if (this.powerUpSystem && drawState.boosting && Math.random() < 0.7) {
+        if (this.powerUpSystem && drawState.boosting && Math.random() < 0.65) {
           const fx = Math.sin(drawState.yaw);
           const fz = Math.cos(drawState.yaw);
           this.powerUpSystem.spawnParticle(
@@ -407,7 +536,7 @@ export class GameScene {
             0.28,
             0.85
           );
-        } else if (this.powerUpSystem && drawState.drifting && Math.random() < 0.55) {
+        } else if (this.powerUpSystem && drawState.drifting && Math.random() < 0.5) {
           this.powerUpSystem.spawnParticle(
             drawState.x + (Math.random() - 0.5) * 1.4,
             drawState.y + 0.2,
@@ -416,19 +545,20 @@ export class GameScene {
             1.8,
             (Math.random() - 0.5) * 3,
             '#A6ABB8',
-            0.42,
-            1.15
+            0.4,
+            1.1
           );
         }
       }
     }
 
-    const focusCar = this.predictedCar ?? this.localCar;
+    if (!focusCar) focusCar = this.predictedCar ?? this.localCar;
     if (focusCar) {
       this.chaseCam.updateChase(focusCar, this.rendererMgr.camera, dt);
       this.rendererMgr.updateSunFollow(focusCar.x, focusCar.z);
-      if (this.onLocalTelemetry) {
-        this.onLocalTelemetry(focusCar, usingPhone);
+      if (this.onLocalTelemetry && now - this.lastHudUpdateAt >= 66) {
+        this.lastHudUpdateAt = now;
+        this.onLocalTelemetry(focusCar, phoneActive);
       }
     }
 
@@ -440,6 +570,8 @@ export class GameScene {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.clearKeys);
+    document.removeEventListener('visibilitychange', this.clearKeys);
     this.clearCars();
     this.trackBuilder?.dispose();
     this.powerUpSystem?.dispose();

@@ -1,7 +1,10 @@
 export const haptics = {
   vibrate(pattern: number | number[]): void {
     try {
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      const hasActivation =
+        typeof navigator !== 'undefined' &&
+        ('userActivation' in navigator ? navigator.userActivation?.hasBeenActive : true);
+      if (hasActivation && typeof navigator.vibrate === 'function') {
         navigator.vibrate(pattern);
       }
     } catch {

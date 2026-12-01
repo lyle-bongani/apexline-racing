@@ -31,8 +31,12 @@ export class ControllerNetClient {
 
   private roomCode: string | null = sessionStorage.getItem('apex_ctrl_room');
   private clientToken: string | null = sessionStorage.getItem('apex_ctrl_token');
+  private pendingPair: { roomCode: string; slot?: number } | null = null;
 
-  constructor() {
+  constructor(urlRoom?: string | null) {
+    if (urlRoom && this.roomCode && this.roomCode !== urlRoom) {
+      this.clearSession();
+    }
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
@@ -62,7 +66,11 @@ export class ControllerNetClient {
       this.attempts = 0;
       this.setStatus('connected');
 
-      if (this.roomCode && this.clientToken) {
+      if (this.pendingPair) {
+        const p = this.pendingPair;
+        this.pendingPair = null;
+        this.send({ type: 'pair_controller', roomCode: p.roomCode, slot: p.slot });
+      } else if (this.roomCode && this.clientToken) {
         this.send({
           type: 'reconnect',
           roomCode: this.roomCode,
@@ -118,11 +126,17 @@ export class ControllerNetClient {
 
   pair(roomCode: string, slot?: number): void {
     this.clearSession();
-    this.send({
-      type: 'pair_controller',
-      roomCode: roomCode.trim().toUpperCase(),
-      slot
-    });
+    const cleanCode = roomCode.trim().toUpperCase();
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.pendingPair = null;
+      this.send({
+        type: 'pair_controller',
+        roomCode: cleanCode,
+        slot
+      });
+    } else {
+      this.pendingPair = { roomCode: cleanCode, slot };
+    }
   }
 
   send(msg: ClientToServerMessage): void {

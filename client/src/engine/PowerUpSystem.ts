@@ -30,15 +30,22 @@ interface ParticleSlot {
   color: THREE.Color;
 }
 
+interface OrbEntry {
+  mesh: THREE.Mesh;
+  baseY: number;
+  phase: number;
+}
+
 export class PowerUpSystem {
   public readonly group = new THREE.Group();
 
-  private nodeMeshes = new Map<number, THREE.Mesh>();
+  private nodeMeshes = new Map<number, OrbEntry>();
   private projectileMeshes = new Map<number, THREE.Mesh>();
-  private shockwaveRings: Array<{ mesh: THREE.Mesh; age: number }> = [];
+  private shockwaveRings: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; age: number }> = [];
 
   private orbGeo = new THREE.OctahedronGeometry(0.95, 0);
   private projGeo = new THREE.SphereGeometry(0.65, 10, 10);
+  private projMat = new THREE.MeshBasicMaterial({ color: '#38BDF8' });
   private ringGeo = new THREE.RingGeometry(1.2, 2.2, 28);
   private materials: THREE.Material[] = [];
 
@@ -69,14 +76,11 @@ export class PowerUpSystem {
     for (const sp of track.powerUpSpawns) {
       const sample = sampleTrackAtS(track, sp.s);
       const lat = sp.u * (track.width * 0.5);
+      const baseY = sample.y + 1.25;
       const mesh = new THREE.Mesh(this.orbGeo, matByType.get(sp.type)!);
-      mesh.position.set(
-        sample.x + sample.nx * lat,
-        sample.y + 1.25,
-        sample.z + sample.nz * lat
-      );
+      mesh.position.set(sample.x + sample.nx * lat, baseY, sample.z + sample.nz * lat);
       this.group.add(mesh);
-      this.nodeMeshes.set(sp.id, mesh);
+      this.nodeMeshes.set(sp.id, { mesh, baseY, phase: sp.id * 0.8 });
     }
 
     this.particleInstanced = new THREE.InstancedMesh(this.particleGeo, this.particleMat, MAX_PARTICLES);
@@ -140,33 +144,28 @@ export class PowerUpSystem {
       opacity: 0.9,
       side: THREE.DoubleSide
     });
-    this.materials.push(mat);
     const mesh = new THREE.Mesh(this.ringGeo, mat);
     mesh.position.set(x, y + 0.35, z);
     this.group.add(mesh);
-    this.shockwaveRings.push({ mesh, age: 0 });
+    this.shockwaveRings.push({ mesh, mat, age: 0 });
   }
 
   syncState(powerUps: PowerUpNodeState[], projectiles: ProjectileState[], dt: number): void {
     const t = performance.now() * 0.002;
-    // Update powerup orbs
     if (powerUps.length > 0) {
       for (const node of powerUps) {
-        const mesh = this.nodeMeshes.get(node.id);
-        if (mesh) {
-          mesh.visible = node.active;
-        }
+        const entry = this.nodeMeshes.get(node.id);
+        if (entry) entry.mesh.visible = node.active;
       }
     }
 
-    for (const mesh of this.nodeMeshes.values()) {
-      if (mesh.visible) {
-        mesh.rotation.y = t * 1.4;
-        mesh.position.y += Math.sin(t * 2.5 + mesh.position.x) * 0.004;
+    for (const entry of this.nodeMeshes.values()) {
+      if (entry.mesh.visible) {
+        entry.mesh.rotation.y = t * 1.4;
+        entry.mesh.position.y = entry.baseY + Math.sin(t * 2.5 + entry.phase) * 0.25;
       }
     }
 
-    // Sync EMP projectiles
     const activeIds = new Set(projectiles.map((p) => p.id));
     for (const [id, mesh] of this.projectileMeshes.entries()) {
       if (!activeIds.has(id)) {
@@ -178,31 +177,28 @@ export class PowerUpSystem {
     for (const proj of projectiles) {
       let mesh = this.projectileMeshes.get(proj.id);
       if (!mesh) {
-        const mat = new THREE.MeshBasicMaterial({ color: '#38BDF8' });
-        this.materials.push(mat);
-        mesh = new THREE.Mesh(this.projGeo, mat);
+        mesh = new THREE.Mesh(this.projGeo, this.projMat);
         this.group.add(mesh);
         this.projectileMeshes.set(proj.id, mesh);
       }
       mesh.position.set(proj.x, proj.y, proj.z);
     }
 
-    // Update expanding shockwave rings
     for (let i = this.shockwaveRings.length - 1; i >= 0; i--) {
       const r = this.shockwaveRings[i];
       r.age += dt;
       const prog = r.age / 0.55;
       if (prog >= 1) {
         this.group.remove(r.mesh);
+        r.mat.dispose();
         this.shockwaveRings.splice(i, 1);
       } else {
         const s = 1 + prog * 11;
         r.mesh.scale.set(s, s, s);
-        (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - prog) * 0.85;
+        r.mat.opacity = (1 - prog) * 0.85;
       }
     }
 
-    // Update pooled particles
     let anyDirty = false;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.particles[i];
@@ -240,9 +236,11 @@ export class PowerUpSystem {
   dispose(): void {
     this.orbGeo.dispose();
     this.projGeo.dispose();
+    this.projMat.dispose();
     this.ringGeo.dispose();
     this.particleGeo.dispose();
     this.particleMat.dispose();
+    for (const r of this.shockwaveRings) r.mat.dispose();
     for (const m of this.materials) m.dispose();
     this.materials = [];
   }

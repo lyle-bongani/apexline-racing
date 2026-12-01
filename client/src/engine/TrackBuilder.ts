@@ -118,7 +118,7 @@ export class TrackBuilder {
   }
 
   private buildEnvironment(): void {
-    const groundGeo = this.trackGeo(new THREE.PlaneGeometry(1800, 1800));
+    const groundGeo = this.trackGeo(new THREE.PlaneGeometry(1200, 1200));
     groundGeo.rotateX(-Math.PI / 2);
     const groundMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -133,7 +133,7 @@ export class TrackBuilder {
     this.group.add(ground);
 
     // Subtle spatial reference grid for speed sensation
-    const grid = new THREE.GridHelper(1200, 48, 0x2c3444, 0x1e2430);
+    const grid = new THREE.GridHelper(960, 48, 0x2c3444, 0x1e2430);
     grid.position.y = -0.25;
     this.group.add(grid);
   }
@@ -157,7 +157,8 @@ export class TrackBuilder {
 
     for (let i = 0; i <= n; i++) {
       const sp = samples[i % n];
-      const vCoord = (i / n) * (this.track.length / 18);
+      // Tighter 7m repeat creates high-frequency road flow for strong speed perception
+      const vCoord = (i / n) * (this.track.length / 7);
 
       // Left and right road edge
       const lx = sp.x - sp.nx * halfW;
@@ -256,7 +257,7 @@ export class TrackBuilder {
       })
     );
     const railMesh = new THREE.Mesh(railGeo, railMat);
-    railMesh.castShadow = true;
+    railMesh.castShadow = false;
     this.group.add(railMesh);
   }
 
@@ -400,7 +401,7 @@ export class TrackBuilder {
   }
 
   private buildInstancedScenery(quality: QualityPreset): void {
-    const step = quality === 'low' ? 12 : quality === 'medium' ? 6 : 4;
+    const step = quality === 'low' ? 8 : quality === 'medium' ? 4 : 3;
     const samples = this.track.samples;
     const halfW = this.track.width * 0.5;
 
@@ -451,7 +452,7 @@ export class TrackBuilder {
       })
     );
     const props = new THREE.InstancedMesh(propGeo, propMat, propCount);
-    props.castShadow = quality !== 'low';
+    props.castShadow = false;
 
     for (let i = 0; i < propCount; i++) {
       const sp = samples[Math.floor((i / propCount) * samples.length)];

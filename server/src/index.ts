@@ -268,6 +268,7 @@ wss.on('connection', (ws: AliveWebSocket) => {
           lobby: roomManager.toLobbyState(res.room)
         });
         raceEngine.broadcastLobby(res.room);
+        raceEngine.syncReconnectedClient(res.room, res.slot, parsed.role);
         break;
       }
 
@@ -344,6 +345,19 @@ wss.on('connection', (ws: AliveWebSocket) => {
         if (!room) return;
         const slot = room.slots.find((s) => s.slot === meta.slot);
         if (!slot) return;
+
+        // Protect paired phone controller from idle desktop keyboard overwrites
+        const controllerOpen =
+          slot.controllerWs !== null && slot.controllerWs.readyState === WebSocket.OPEN;
+        const isDesktopIdle =
+          parsed.input.steer === 0 &&
+          parsed.input.brake === 0 &&
+          !parsed.input.boost &&
+          !parsed.input.usePowerUp;
+        if (meta.role === 'desktop' && controllerOpen && isDesktopIdle) {
+          break;
+        }
+
         slot.latestInput = {
           seq: parsed.input.seq,
           steer: Math.max(-1, Math.min(1, parsed.input.steer)),
@@ -351,6 +365,7 @@ wss.on('connection', (ws: AliveWebSocket) => {
           brake: Math.max(0, Math.min(1, parsed.input.brake)),
           boost: Boolean(parsed.input.boost),
           usePowerUp: Boolean(parsed.input.usePowerUp) || slot.latestInput.usePowerUp,
+          autoGas: parsed.input.autoGas ?? true,
           timestamp: parsed.input.timestamp
         };
         if (meta.role === 'controller' && slot.desktopWs) {

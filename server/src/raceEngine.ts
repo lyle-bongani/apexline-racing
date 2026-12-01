@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import { WebSocket } from 'ws';
 import {
   FIXED_DT,
@@ -36,6 +37,8 @@ interface ActiveRaceState {
   elapsedMs: number;
   countdownSeconds: number;
   lastStepTime: number;
+  lastStateBroadcastAt: number;
+  lastTelemetryBroadcastAt: number;
   accumulator: number;
 }
 
@@ -105,7 +108,9 @@ export class RaceEngine {
       tick: 0,
       elapsedMs: 0,
       countdownSeconds: 3,
-      lastStepTime: Date.now(),
+      lastStepTime: performance.now(),
+      lastStateBroadcastAt: 0,
+      lastTelemetryBroadcastAt: 0,
       accumulator: 0
     };
 
@@ -140,10 +145,48 @@ export class RaceEngine {
         race.countdownSeconds = 0;
         emitCountdown();
         this.broadcastLobby(room);
-        race.lastStepTime = Date.now();
+        race.lastStepTime = performance.now();
+        race.lastStateBroadcastAt = race.lastStepTime;
+        race.lastTelemetryBroadcastAt = race.lastStepTime;
         room.raceInterval = setInterval(() => this.stepRoomRace(room), 16);
       }
     }, 1000);
+  }
+
+  syncReconnectedClient(room: Room, slot: { slot: number; desktopWs: WebSocket | null; controllerWs: WebSocket | null; name: string; color: string }, role: 'desktop' | 'controller'): void {
+    const race = this.activeRaces.get(room.code);
+    if (!race) return;
+
+    const vehList = Array.from(race.vehicles.values());
+    if (role === 'desktop' && slot.desktopWs) {
+      if (room.phase === 'countdown') {
+        this.sendToSocket(slot.desktopWs, {
+          type: 'race_countdown',
+          seconds: race.countdownSeconds,
+          trackId: room.trackId,
+          totalLaps: room.totalLaps,
+          vehicles: vehList
+        });
+      } else if (room.phase === 'racing') {
+        this.sendToSocket(slot.desktopWs, {
+          type: 'race_countdown',
+          seconds: 0,
+          trackId: room.trackId,
+          totalLaps: room.totalLaps,
+          vehicles: vehList
+        });
+        this.sendToSocket(slot.desktopWs, {
+          type: 'race_state',
+          tick: race.tick,
+          elapsedMs: Math.round(race.elapsedMs),
+          vehicles: vehList,
+          powerUps: race.powerUps.map(({ respawnTimer: _r, ...p }) => p),
+          projectiles: race.projectiles.map(({ s: _s, speed: _sp, ...pr }) => pr)
+        });
+      }
+    } else if (role === 'controller' && slot.controllerWs) {
+      this.pushControllerTelemetry(room, race);
+    }
   }
 
   stopRace(room: Room): void {
@@ -168,15 +211,17 @@ export class RaceEngine {
     const race = this.activeRaces.get(room.code);
     if (!race || room.phase !== 'racing') return;
 
-    const now = Date.now();
+    const now = performance.now();
     const frameDt = Math.min(0.1, (now - race.lastStepTime) / 1000);
     race.lastStepTime = now;
     race.accumulator += frameDt;
 
+    let stepped = false;
     while (race.accumulator >= FIXED_DT) {
       race.accumulator -= FIXED_DT;
       race.tick += 1;
       race.elapsedMs += FIXED_DT * 1000;
+      stepped = true;
 
       const allEvents: RaceEvent[] = [];
       const vehList = Array.from(race.vehicles.values());
@@ -250,23 +295,28 @@ export class RaceEngine {
         }
         return;
       }
+    }
 
-      // 20Hz desktop snapshot (every 3rd 60Hz physics tick)
-      if (race.tick % 3 === 0) {
-        this.broadcastDesktop(room, {
-          type: 'race_state',
-          tick: race.tick,
-          elapsedMs: Math.round(race.elapsedMs),
-          vehicles: vehList,
-          powerUps: race.powerUps.map(({ respawnTimer: _r, ...p }) => p),
-          projectiles: race.projectiles.map(({ s: _s, speed: _sp, ...pr }) => pr)
-        });
-      }
+    if (!stepped) return;
 
-      // 10Hz lightweight controller telemetry (every 6th tick)
-      if (race.tick % 6 === 0) {
-        this.pushControllerTelemetry(room, race);
-      }
+    // Steady 20Hz desktop snapshot outside inner physics loop (prevents clumped bursts)
+    if (now - race.lastStateBroadcastAt >= 48) {
+      race.lastStateBroadcastAt = now;
+      const vehList = Array.from(race.vehicles.values());
+      this.broadcastDesktop(room, {
+        type: 'race_state',
+        tick: race.tick,
+        elapsedMs: Math.round(race.elapsedMs),
+        vehicles: vehList,
+        powerUps: race.powerUps.map(({ respawnTimer: _r, ...p }) => p),
+        projectiles: race.projectiles.map(({ s: _s, speed: _sp, ...pr }) => pr)
+      });
+    }
+
+    // Steady 10Hz controller telemetry
+    if (now - race.lastTelemetryBroadcastAt >= 95) {
+      race.lastTelemetryBroadcastAt = now;
+      this.pushControllerTelemetry(room, race);
     }
   }
 

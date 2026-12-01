@@ -383,7 +383,16 @@ export class RoomManager {
     } else if (meta.role === 'controller' && slot.controllerWs === ws) {
       slot.controllerWs = null;
       slot.controllerDisconnectedAt = now;
-      slot.latestInput = { ...DEFAULT_INPUT };
+      // Keep safe cruise during mid-race reconnect grace window instead of slamming brakes
+      slot.latestInput = {
+        ...DEFAULT_INPUT,
+        steer: 0,
+        brake: 0,
+        boost: false,
+        usePowerUp: false,
+        throttle: room.phase === 'racing' ? 1 : slot.latestInput.throttle,
+        autoGas: slot.latestInput.autoGas ?? true
+      };
     }
 
     return room;

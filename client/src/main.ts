@@ -50,6 +50,11 @@ const lobbyView = new LobbyView({
 
 const raceHud = new RaceHud({
   onQualityChange: handleQuality,
+  onToggleAutoGas: () => {
+    const next = !gameScene.desktopAutoGas;
+    gameScene.setAutoGas(next);
+    return next;
+  },
   onReturnToLobby: () => socket.send({ type: 'return_to_lobby' }),
   onRaceAgain: () => socket.send({ type: 'start_race' })
 });
@@ -89,6 +94,7 @@ socket.onStatus((status) => {
 });
 
 window.setInterval(() => {
+  gameScene.pingMs = socket.pingMs;
   lobbyView.setTelemetry('connected', socket.pingMs, gameScene.rendererMgr.fps);
 }, 1000);
 
@@ -116,6 +122,7 @@ socket.onMessage((msg) => {
       lobbyView.updateLobby(msg.lobby, localSlot);
       raceHud.configureLobby(msg.lobby, localSlot);
       if (msg.lobby.phase === 'lobby') showView('lobby');
+      else if (msg.lobby.phase === 'racing' || msg.lobby.phase === 'countdown') showView('race');
       break;
 
     case 'lobby_state':
@@ -124,6 +131,7 @@ socket.onMessage((msg) => {
       lobbyView.updateLobby(msg.lobby, localSlot);
       raceHud.configureLobby(msg.lobby, localSlot);
       if (msg.lobby.phase === 'lobby') showView('lobby');
+      else if (msg.lobby.phase === 'racing' || msg.lobby.phase === 'countdown') showView('race');
       break;
 
     case 'race_countdown':

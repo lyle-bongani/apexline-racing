@@ -8,8 +8,8 @@ import {
 export const FIXED_DT = 1 / 60;
 export const CAR_HALF_WIDTH = 1.15;
 export const CAR_COLLISION_RADIUS = 1.75;
-export const MAX_SPEED = 62;
-export const BOOST_MAX_SPEED = 86;
+export const MAX_SPEED = 78;
+export const BOOST_MAX_SPEED = 108;
 export const GRAVITY = 28;
 
 export function createInitialVehicleState(
@@ -88,8 +88,9 @@ export function stepVehiclePhysics(
   const steerInput = Math.max(-1, Math.min(1, input.steer));
   const throttleInput = Math.max(0, Math.min(1, input.throttle));
   const brakeInput = Math.max(0, Math.min(1, input.brake));
+  const autoGas = input.autoGas !== false;
 
-  car.steerVisual += (steerInput - car.steerVisual) * Math.min(1, dt * 14);
+  car.steerVisual += (steerInput - car.steerVisual) * Math.min(1, dt * 16);
 
   // Forward & right unit vectors from car yaw (yaw=0 -> +Z, sin(yaw)=X, cos(yaw)=Z)
   const fx = Math.sin(car.yaw);
@@ -100,46 +101,35 @@ export function stepVehiclePhysics(
   let forwardVel = car.vx * fx + car.vz * fz;
   let lateralVel = car.vx * rx + car.vz * rz;
 
+  // Drifting condition (NFS: No Limits style — swipe down / brake at speed enters high-speed drift)
+  const isDrifting = car.grounded && brakeInput > 0.25 && forwardVel > 20;
+  car.drifting = isDrifting;
+
   // Boost & nitro logic
   const wantsBoost = input.boost && car.nitro > 4 && car.stunTimer <= 0 && !car.finished;
   const boostPadActive = car.boostPadTimer > 0;
   car.boosting = wantsBoost || boostPadActive;
 
   if (wantsBoost) {
-    car.nitro = Math.max(0, car.nitro - 26 * dt);
+    car.nitro = Math.max(0, car.nitro - 24 * dt);
   } else {
-    const passiveGain = car.drifting ? 11 : 3.2;
+    const passiveGain = isDrifting ? 22 : 4.5;
     car.nitro = Math.min(100, car.nitro + passiveGain * dt);
   }
 
-  // Drifting condition
-  const isDrifting = car.grounded && brakeInput > 0.28 && Math.abs(steerInput) > 0.25 && forwardVel > 16;
-  car.drifting = isDrifting;
-
-  // Steering angular rate
+  // Steering angular rate (crisp response across speeds)
   const absSpeed = Math.abs(forwardVel);
-  const speedSteerFactor = Math.min(1, absSpeed / 12) * (1 - Math.min(0.45, absSpeed / 135));
+  const speedSteerFactor = Math.min(1, absSpeed / 6) * (1 - Math.min(0.24, absSpeed / 160));
   const reverseSign = forwardVel < -1 ? -1 : 1;
-  const driftTurnMul = isDrifting ? 1.38 : 1.0;
+  const driftTurnMul = isDrifting ? 1.45 : 1.0;
   const stunSteerMul = car.stunTimer > 0 ? 0.5 : 1.0;
 
-  // In this coordinate convention: positive steer (right) turns yaw clockwise -> negative delta yaw?
-  // Wait: fx = sin(yaw), fz = cos(yaw). If yaw = 0 -> (0, 1). Right vector rx = -fz = -1, rz = 0?
-  // Let's check right-hand Y-up (Three.js): forward=(0,0,1), up=(0,1,0).
-  // forward x up = (0,0,1) x (0,1,0) = (-1, 0, 0).
-  // Wait: if camera is behind car at -Z looking toward +Z, +X is LEFT on screen and -X is RIGHT on screen!
-  // Let's verify: if camera is at (0, 4, -10) looking at (0, 0, 0), forward is +Z. Up is +Y.
-  // Screen RIGHT = cross(forward, up) = (0,0,1) x (0,1,0) = (-1, 0, 0)!
-  // So right vector IS (-fz, fx)!
-  // And turning RIGHT means rotating forward (0,0,1) toward (-1,0,0), which means decreasing yaw!
-  // Check: if yaw = -0.1, sin(-0.1) = -0.1 (moves toward -X = screen right!).
-  // Therefore steer = +1 (right) -> yaw decreases; steer = -1 (left) -> yaw increases!
+  // Positive steer (right) decreases yaw; negative steer (left) increases yaw
   if (car.grounded) {
-    const turnRate = 2.45 * speedSteerFactor * driftTurnMul * stunSteerMul * reverseSign;
+    const turnRate = 3.0 * speedSteerFactor * driftTurnMul * stunSteerMul * reverseSign;
     car.yaw = normalizeAngle(car.yaw - steerInput * turnRate * dt);
   } else {
-    // Subtle mid-air yaw control
-    car.yaw = normalizeAngle(car.yaw - steerInput * 0.6 * dt);
+    car.yaw = normalizeAngle(car.yaw - steerInput * 0.75 * dt);
   }
 
   // Recompute basis after yaw update
@@ -149,44 +139,51 @@ export function stepVehiclePhysics(
   const nrz = nfx;
 
   // Engine force & braking
-  const stunSpeedCap = car.stunTimer > 0 ? 0.42 : 1.0;
+  const stunSpeedCap = car.stunTimer > 0 ? 0.48 : 1.0;
   const topSpeed = (car.boosting ? BOOST_MAX_SPEED : MAX_SPEED) * stunSpeedCap;
+  const effectiveThrottle = brakeInput > 0.25 && !isDrifting ? 0 : autoGas ? Math.max(1, throttleInput) : throttleInput;
 
   if (car.grounded) {
     if (car.boosting) {
-      const boostAccel = boostPadActive ? 68 : 54;
+      const boostAccel = boostPadActive ? 92 : 76;
       forwardVel += boostAccel * dt;
-    } else if (throttleInput > 0 && !car.finished) {
-      const accelCurve = 36 * (1 - Math.min(0.75, Math.max(0, forwardVel) / topSpeed));
-      forwardVel += throttleInput * Math.max(8, accelCurve) * dt;
+    } else if (isDrifting && !car.finished) {
+      const driftFloor = MAX_SPEED * 0.78 * stunSpeedCap;
+      if (forwardVel > driftFloor) {
+        forwardVel = Math.max(driftFloor, forwardVel - 4 * dt);
+      } else {
+        forwardVel += 26 * dt;
+      }
+    } else if (effectiveThrottle > 0 && !car.finished) {
+      const accelCurve = 58 * (1 - Math.min(0.68, Math.max(0, forwardVel) / topSpeed));
+      forwardVel += effectiveThrottle * Math.max(18, accelCurve) * dt;
     }
 
-    if (brakeInput > 0) {
+    if (brakeInput > 0 && !isDrifting) {
       if (forwardVel > 2) {
-        const brakeDecel = isDrifting ? 14 : 46;
-        forwardVel = Math.max(0, forwardVel - brakeInput * brakeDecel * dt);
+        forwardVel = Math.max(0, forwardVel - brakeInput * 52 * dt);
       } else if (!car.finished) {
         // Reverse gear
-        forwardVel = Math.max(-22, forwardVel - brakeInput * 24 * dt);
+        forwardVel = Math.max(-26, forwardVel - brakeInput * 28 * dt);
       }
     }
 
     // Rolling drag / coasting
-    if (throttleInput <= 0.05 && !car.boosting) {
-      forwardVel *= Math.exp(-1.1 * dt);
+    if (effectiveThrottle <= 0.05 && !car.boosting && !isDrifting) {
+      forwardVel *= Math.exp(-0.9 * dt);
     }
 
     // Clamp top speed smoothly
     if (forwardVel > topSpeed) {
-      forwardVel += (topSpeed - forwardVel) * Math.min(1, dt * 4.5);
+      forwardVel += (topSpeed - forwardVel) * Math.min(1, dt * 5.0);
     }
 
-    // Lateral grip (lower during drift for arcade power-sliding!)
-    const lateralGrip = isDrifting ? 2.4 : 8.5;
+    // Lateral grip (crisp normal grip, sweeping arcade drift)
+    const lateralGrip = isDrifting ? 3.4 : 13.5;
     lateralVel *= Math.exp(-lateralGrip * dt);
   } else {
     // Mild air drag
-    forwardVel *= Math.exp(-0.22 * dt);
+    forwardVel *= Math.exp(-0.2 * dt);
     lateralVel *= Math.exp(-0.4 * dt);
   }
 
@@ -200,6 +197,14 @@ export function stepVehiclePhysics(
   // Sample track surface at new position
   const nearest = findNearestTrackPoint(track, car.x, car.z, car.trackIndex);
   car.trackIndex = nearest.index;
+
+  // NFS: No Limits subtle lane/corner assist when player isn't actively steering
+  if (car.grounded && Math.abs(steerInput) < 0.08 && forwardVel > 12) {
+    const trackYaw = Math.atan2(nearest.tangentX, nearest.tangentZ);
+    const yawErr = normalizeAngle(trackYaw - car.yaw);
+    const assistRate = Math.max(-0.9, Math.min(0.9, yawErr * 1.45));
+    car.yaw = normalizeAngle(car.yaw + assistRate * dt);
+  }
 
   const halfWidth = nearest.width * 0.5;
   const u = nearest.lateralOffset / halfWidth;
@@ -259,13 +264,13 @@ export function stepVehiclePhysics(
     car.x -= nearest.rightX * sign * excess;
     car.z -= nearest.rightZ * sign * excess;
 
-    // Reflect outward velocity component gently
+    // Reflect outward velocity component gently without draining momentum
     const vOut = car.vx * nearest.rightX + car.vz * nearest.rightZ;
     if (vOut * sign > 0) {
-      car.vx -= nearest.rightX * vOut * 1.25;
-      car.vz -= nearest.rightZ * vOut * 1.25;
-      car.vx *= 0.9;
-      car.vz *= 0.9;
+      car.vx -= nearest.rightX * vOut * 1.15;
+      car.vz -= nearest.rightZ * vOut * 1.15;
+      car.vx *= 0.988;
+      car.vz *= 0.988;
     }
   }
 
@@ -365,26 +370,27 @@ export function computeBotInput(
   track: TrackGeometryData,
   seq: number
 ): ControlInput {
-  // Look ahead 28m along spline with a lane offset determined by slot
+  // Look ahead 34m along spline with a lane offset determined by slot
   const laneBias = ((car.slot % 3) - 1) * 3.2;
-  const lookAhead = sampleTrackAtS(track, car.s + 28);
+  const lookAhead = sampleTrackAtS(track, car.s + 34);
   const targetX = lookAhead.x + lookAhead.nx * laneBias;
   const targetZ = lookAhead.z + lookAhead.nz * laneBias;
 
   const desiredYaw = Math.atan2(targetX - car.x, targetZ - car.z);
   const yawErr = normalizeAngle(desiredYaw - car.yaw);
 
-  // Recall: steer > 0 turns right (decreases yaw), steer < 0 turns left (increases yaw)
-  const steer = Math.max(-1, Math.min(1, -yawErr * 2.1));
+  // Positive steer turns right (decreases yaw), negative steer turns left (increases yaw)
+  const steer = Math.max(-1, Math.min(1, -yawErr * 2.2));
   const sharpTurn = Math.abs(yawErr) > 0.55;
 
   return {
     seq,
     steer,
-    throttle: sharpTurn ? 0.72 : 1.0,
-    brake: sharpTurn && car.speed > 46 ? 0.35 : 0,
-    boost: car.nitro > 45 && Math.abs(yawErr) < 0.22,
+    throttle: 1.0,
+    brake: sharpTurn && car.speed > 56 ? 0.45 : 0,
+    boost: car.nitro > 45 && Math.abs(yawErr) < 0.24,
     usePowerUp: car.heldPowerUp !== null && Math.abs(yawErr) < 0.35,
+    autoGas: true,
     timestamp: Date.now()
   };
 }

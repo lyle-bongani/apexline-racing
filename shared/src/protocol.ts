@@ -15,6 +15,7 @@ export interface ControlInput {
   brake: number;
   boost: boolean;
   usePowerUp: boolean;
+  autoGas?: boolean;
   timestamp: number;
 }
 
@@ -188,9 +189,10 @@ export const LIVERY_COLORS = [
 export const DEFAULT_INPUT: ControlInput = {
   seq: 0,
   steer: 0,
-  throttle: 0,
+  throttle: 1,
   brake: 0,
   boost: false,
   usePowerUp: false,
+  autoGas: true,
   timestamp: 0
 };

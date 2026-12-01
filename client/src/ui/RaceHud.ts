@@ -1,14 +1,17 @@
 import type {
   LobbyState,
+  PowerUpType,
   QualityPreset,
   RaceEvent,
   TrackGeometryData,
+  TrackId,
   VehicleNetState
 } from '@apexline/shared';
 import { getPowerUpSvg } from './icons.js';
 
 export interface RaceHudCallbacks {
   onQualityChange: (q: QualityPreset) => void;
+  onToggleAutoGas: () => boolean;
   onReturnToLobby: () => void;
   onRaceAgain: () => void;
 }
@@ -17,6 +20,40 @@ export class RaceHud {
   public readonly el: HTMLDivElement;
   private minimapCanvas!: HTMLCanvasElement;
   private minimapCtx!: CanvasRenderingContext2D;
+  private minimapCacheCanvas: HTMLCanvasElement;
+  private minimapCacheCtx: CanvasRenderingContext2D;
+  private cachedTrackId: TrackId | null = null;
+  private mapMinX = 0;
+  private mapScale = 1;
+  private mapOx = 0;
+  private mapOy = 0;
+  private mapMinZ = 0;
+
+  // Cached DOM refs for zero-thrash 15Hz updates
+  private rankNumEl!: HTMLElement;
+  private rankSubEl!: HTMLElement;
+  private lapNumEl!: HTMLElement;
+  private lapSubEl!: HTMLElement;
+  private perfEl!: HTMLElement;
+  private speedEl!: HTMLElement;
+  private nitroFillEl!: HTMLDivElement;
+  private pSlotEl!: HTMLElement;
+  private pIconEl!: HTMLElement;
+  private pLabelEl!: HTMLElement;
+  private hintEl!: HTMLElement;
+  private centerEl!: HTMLElement;
+  private bannerEl!: HTMLDivElement;
+  private autoGasBtn!: HTMLButtonElement;
+
+  private lastRank = -1;
+  private lastTotalRacers = -1;
+  private lastLap = -1;
+  private lastTotalLaps = -1;
+  private lastPowerUp: PowerUpType | null | undefined = undefined;
+  private lastUsingPhone: boolean | null = null;
+  private lastSpeed = -1;
+  private lastNitro = -1;
+  private lastPerfText = '';
 
   private quality: QualityPreset = 'medium';
   private totalLaps = 3;
@@ -28,6 +65,10 @@ export class RaceHud {
   constructor(private callbacks: RaceHudCallbacks) {
     this.el = document.createElement('div');
     this.el.className = 'hud-shell';
+    this.minimapCacheCanvas = document.createElement('canvas');
+    this.minimapCacheCanvas.width = 120;
+    this.minimapCacheCanvas.height = 120;
+    this.minimapCacheCtx = this.minimapCacheCanvas.getContext('2d')!;
     this.buildDom();
   }
 
@@ -38,11 +79,11 @@ export class RaceHud {
           <div class="race-stat-card">
             <div class="stat-block">
               <span class="stat-label">Position</span>
-              <span class="stat-val tabular" id="hud-rank">1<span class="stat-sub">/1</span></span>
+              <span class="stat-val tabular"><span id="hud-rank-num">1</span><span class="stat-sub" id="hud-rank-sub">/1</span></span>
             </div>
             <div class="stat-block">
               <span class="stat-label">Lap</span>
-              <span class="stat-val tabular" id="hud-lap">1<span class="stat-sub">/3</span></span>
+              <span class="stat-val tabular"><span id="hud-lap-num">1</span><span class="stat-sub" id="hud-lap-sub">/3</span></span>
             </div>
           </div>
           <div class="minimap-box">
@@ -52,6 +93,7 @@ export class RaceHud {
 
         <div class="hud-top-right interactive">
           <div class="pill tabular" id="hud-perf">60 FPS | 0 ms</div>
+          <button id="hud-autogas-btn" class="btn btn-sm">Auto-Gas: ON</button>
           <div class="segmented">
             ${(['low', 'medium', 'high'] as QualityPreset[])
               .map(
@@ -69,7 +111,7 @@ export class RaceHud {
 
       <div class="hud-bottom">
         <div class="control-hint" id="hud-control-hint">
-          Keyboard: WASD / Arrows | Space Boost | E Power-Up
+          Auto-Drive ON | Steer: A/D or Arrows | Boost: Space | Drift: S/Down | Item: E
         </div>
 
         <div class="telemetry-cluster">
@@ -93,6 +135,26 @@ export class RaceHud {
 
     this.minimapCanvas = this.el.querySelector('#hud-minimap') as HTMLCanvasElement;
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
+    this.rankNumEl = this.el.querySelector('#hud-rank-num')!;
+    this.rankSubEl = this.el.querySelector('#hud-rank-sub')!;
+    this.lapNumEl = this.el.querySelector('#hud-lap-num')!;
+    this.lapSubEl = this.el.querySelector('#hud-lap-sub')!;
+    this.perfEl = this.el.querySelector('#hud-perf')!;
+    this.speedEl = this.el.querySelector('#hud-speed')!;
+    this.nitroFillEl = this.el.querySelector('#hud-nitro-fill') as HTMLDivElement;
+    this.pSlotEl = this.el.querySelector('#hud-powerup-slot')!;
+    this.pIconEl = this.el.querySelector('#hud-powerup-icon')!;
+    this.pLabelEl = this.el.querySelector('#hud-powerup-label')!;
+    this.hintEl = this.el.querySelector('#hud-control-hint')!;
+    this.centerEl = this.el.querySelector('#hud-center-overlay')!;
+    this.bannerEl = this.el.querySelector('#hud-event-banner') as HTMLDivElement;
+    this.autoGasBtn = this.el.querySelector('#hud-autogas-btn') as HTMLButtonElement;
+
+    this.autoGasBtn.onclick = () => {
+      const on = this.callbacks.onToggleAutoGas();
+      this.autoGasBtn.textContent = `Auto-Gas: ${on ? 'ON' : 'OFF'}`;
+      this.lastUsingPhone = null;
+    };
 
     this.el.querySelectorAll<HTMLButtonElement>('[data-hud-quality]').forEach((btn) => {
       btn.onclick = () => {
@@ -122,20 +184,18 @@ export class RaceHud {
   }
 
   setCountdown(seconds: number): void {
-    const center = this.el.querySelector('#hud-center-overlay')!;
     if (seconds > 0) {
-      center.innerHTML = `<div class="countdown-text tabular">${seconds}</div>`;
+      this.centerEl.innerHTML = `<div class="countdown-text tabular">${seconds}</div>`;
     } else {
-      center.innerHTML = `<div class="countdown-text">GO!</div>`;
+      this.centerEl.innerHTML = `<div class="countdown-text">GO!</div>`;
       window.setTimeout(() => {
-        if (center.textContent === 'GO!') center.innerHTML = '';
+        if (this.centerEl.textContent === 'GO!') this.centerEl.innerHTML = '';
       }, 850);
     }
   }
 
   clearCenterOverlay(): void {
-    const center = this.el.querySelector('#hud-center-overlay');
-    if (center) center.innerHTML = '';
+    this.centerEl.innerHTML = '';
   }
 
   showEvent(ev: RaceEvent, localSlot: number): void {
@@ -151,18 +211,15 @@ export class RaceHud {
     }
     if (!text) return;
 
-    const banner = this.el.querySelector<HTMLDivElement>('#hud-event-banner');
-    if (!banner) return;
-    banner.textContent = text;
-    banner.style.display = 'block';
+    this.bannerEl.textContent = text;
+    this.bannerEl.style.display = 'block';
     if (this.eventClearTimer) window.clearTimeout(this.eventClearTimer);
     this.eventClearTimer = window.setTimeout(() => {
-      banner.style.display = 'none';
+      this.bannerEl.style.display = 'none';
     }, 1700);
   }
 
   showFinished(standings: VehicleNetState[]): void {
-    const center = this.el.querySelector('#hud-center-overlay')!;
     const rows = standings
       .map((car, i) => {
         const slot = this.slots.find((s) => s.slot === car.slot);
@@ -181,7 +238,7 @@ export class RaceHud {
       })
       .join('');
 
-    center.innerHTML = `
+    this.centerEl.innerHTML = `
       <div class="podium-modal">
         <div class="panel-header">
           <h2 class="panel-title">Race Complete</h2>
@@ -195,10 +252,10 @@ export class RaceHud {
       </div>
     `;
 
-    const lobbyBtn = center.querySelector<HTMLButtonElement>('#podium-lobby-btn');
+    const lobbyBtn = this.centerEl.querySelector<HTMLButtonElement>('#podium-lobby-btn');
     if (lobbyBtn) lobbyBtn.onclick = () => this.callbacks.onReturnToLobby();
 
-    const againBtn = center.querySelector<HTMLButtonElement>('#podium-again-btn');
+    const againBtn = this.centerEl.querySelector<HTMLButtonElement>('#podium-again-btn');
     if (againBtn) againBtn.onclick = () => this.callbacks.onRaceAgain();
   }
 
@@ -210,44 +267,65 @@ export class RaceHud {
     track: TrackGeometryData,
     allCars: VehicleNetState[]
   ): void {
-    const rankEl = this.el.querySelector('#hud-rank');
-    if (rankEl) rankEl.innerHTML = `${car.rank}<span class="stat-sub">/${this.totalRacers}</span>`;
-
-    const lapEl = this.el.querySelector('#hud-lap');
-    if (lapEl) lapEl.innerHTML = `${Math.min(car.lap, this.totalLaps)}<span class="stat-sub">/${this.totalLaps}</span>`;
-
-    const perfEl = this.el.querySelector('#hud-perf');
-    if (perfEl) perfEl.textContent = `${fps} FPS | ${pingMs} ms`;
-
-    const speedEl = this.el.querySelector('#hud-speed');
-    if (speedEl) speedEl.textContent = String(Math.round(car.speed * 3.6));
-
-    const nitroFill = this.el.querySelector<HTMLDivElement>('#hud-nitro-fill');
-    if (nitroFill) nitroFill.style.width = `${Math.max(0, Math.min(100, car.nitro))}%`;
-
-    const pSlot = this.el.querySelector('#hud-powerup-slot');
-    const pIcon = this.el.querySelector('#hud-powerup-icon');
-    const pLabel = this.el.querySelector('#hud-powerup-label');
-    if (pSlot && pIcon && pLabel) {
-      pSlot.classList.toggle('active', car.heldPowerUp !== null);
-      pIcon.innerHTML = getPowerUpSvg(car.heldPowerUp);
-      pLabel.textContent = car.heldPowerUp ? car.heldPowerUp.toUpperCase() : 'EMPTY';
+    if (car.rank !== this.lastRank) {
+      this.lastRank = car.rank;
+      this.rankNumEl.textContent = String(car.rank);
+    }
+    if (this.totalRacers !== this.lastTotalRacers) {
+      this.lastTotalRacers = this.totalRacers;
+      this.rankSubEl.textContent = `/${this.totalRacers}`;
     }
 
-    const hintEl = this.el.querySelector('#hud-control-hint');
-    if (hintEl) {
-      hintEl.textContent = usingPhone
-        ? 'Smartphone Controller Active (Touch Left/Right Steer, Swipe Up/Down)'
-        : 'Keyboard: WASD / Arrows | Space Boost | E Power-Up';
+    const displayLap = Math.min(car.lap, this.totalLaps);
+    if (displayLap !== this.lastLap) {
+      this.lastLap = displayLap;
+      this.lapNumEl.textContent = String(displayLap);
+    }
+    if (this.totalLaps !== this.lastTotalLaps) {
+      this.lastTotalLaps = this.totalLaps;
+      this.lapSubEl.textContent = `/${this.totalLaps}`;
+    }
+
+    const perfText = `${fps} FPS | ${pingMs} ms`;
+    if (perfText !== this.lastPerfText) {
+      this.lastPerfText = perfText;
+      this.perfEl.textContent = perfText;
+    }
+
+    const kmh = Math.round(car.speed * 3.6);
+    if (kmh !== this.lastSpeed) {
+      this.lastSpeed = kmh;
+      this.speedEl.textContent = String(kmh);
+    }
+
+    const nitroPct = Math.round(Math.max(0, Math.min(100, car.nitro)));
+    if (nitroPct !== this.lastNitro) {
+      this.lastNitro = nitroPct;
+      this.nitroFillEl.style.width = `${nitroPct}%`;
+    }
+
+    if (car.heldPowerUp !== this.lastPowerUp) {
+      this.lastPowerUp = car.heldPowerUp;
+      this.pSlotEl.classList.toggle('active', car.heldPowerUp !== null);
+      this.pIconEl.innerHTML = getPowerUpSvg(car.heldPowerUp);
+      this.pLabelEl.textContent = car.heldPowerUp ? car.heldPowerUp.toUpperCase() : 'EMPTY';
+    }
+
+    if (usingPhone !== this.lastUsingPhone) {
+      this.lastUsingPhone = usingPhone;
+      this.hintEl.textContent = usingPhone
+        ? 'Smartphone Controller Active (Touch Left/Right Steer, Swipe Up Nitro, Swipe Down Drift)'
+        : 'Auto-Drive ON | Steer: A/D or Arrows | Nitro: Space | Drift: S/Down | Item: E';
     }
 
     this.drawMinimap(track, allCars, car.slot);
   }
 
-  private drawMinimap(track: TrackGeometryData, cars: VehicleNetState[], localSlot: number): void {
-    const ctx = this.minimapCtx;
-    const w = this.minimapCanvas.width;
-    const h = this.minimapCanvas.height;
+  private cacheTrackMinimap(track: TrackGeometryData): void {
+    this.cachedTrackId = track.id;
+    const w = this.minimapCacheCanvas.width;
+    const h = this.minimapCacheCanvas.height;
+    const ctx = this.minimapCacheCtx;
     ctx.clearRect(0, 0, w, h);
 
     let minX = Infinity;
@@ -263,29 +341,40 @@ export class RaceHud {
 
     const pad = 12;
     const span = Math.max(maxX - minX, maxZ - minZ, 1);
-    const scale = (w - pad * 2) / span;
-    const ox = (w - (maxX - minX) * scale) * 0.5;
-    const oy = (h - (maxZ - minZ) * scale) * 0.5;
-
-    const mapX = (x: number) => ox + (x - minX) * scale;
-    const mapY = (z: number) => oy + (z - minZ) * scale;
+    this.mapScale = (w - pad * 2) / span;
+    this.mapMinX = minX;
+    this.mapMinZ = minZ;
+    this.mapOx = (w - (maxX - minX) * this.mapScale) * 0.5;
+    this.mapOy = (h - (maxZ - minZ) * this.mapScale) * 0.5;
 
     ctx.beginPath();
     track.samples.forEach((sp, idx) => {
-      const px = mapX(sp.x);
-      const py = mapY(sp.z);
+      const px = this.mapOx + (sp.x - this.mapMinX) * this.mapScale;
+      const py = this.mapOy + (sp.z - this.mapMinZ) * this.mapScale;
       if (idx === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     });
     ctx.closePath();
-    ctx.strokeStyle = 'rgba(232, 233, 244, 0.32)';
+    ctx.strokeStyle = 'rgba(232, 233, 244, 0.34)';
     ctx.lineWidth = 4;
     ctx.stroke();
+  }
+
+  private drawMinimap(track: TrackGeometryData, cars: VehicleNetState[], localSlot: number): void {
+    if (this.cachedTrackId !== track.id) {
+      this.cacheTrackMinimap(track);
+    }
+
+    const ctx = this.minimapCtx;
+    ctx.clearRect(0, 0, this.minimapCanvas.width, this.minimapCanvas.height);
+    ctx.drawImage(this.minimapCacheCanvas, 0, 0);
 
     for (const c of cars) {
       const slot = this.slots.find((s) => s.slot === c.slot);
+      const px = this.mapOx + (c.x - this.mapMinX) * this.mapScale;
+      const py = this.mapOy + (c.z - this.mapMinZ) * this.mapScale;
       ctx.beginPath();
-      ctx.arc(mapX(c.x), mapY(c.z), c.slot === localSlot ? 4.5 : 3.2, 0, Math.PI * 2);
+      ctx.arc(px, py, c.slot === localSlot ? 4.5 : 3.2, 0, Math.PI * 2);
       ctx.fillStyle = slot?.color ?? '#E5A93C';
       ctx.fill();
       if (c.slot === localSlot) {

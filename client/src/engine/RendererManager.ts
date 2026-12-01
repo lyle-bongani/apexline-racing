@@ -57,19 +57,19 @@ export class RendererManager {
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
       this.renderer.shadowMap.enabled = false;
     } else if (preset === 'medium') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      this.sunLight.shadow.mapSize.set(1024, 1024);
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.sunLight.shadow.mapSize.set(512, 512);
       if (this.sunLight.shadow.map) {
         this.sunLight.shadow.map.dispose();
         this.sunLight.shadow.map = null;
       }
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      this.sunLight.shadow.mapSize.set(2048, 2048);
+      this.sunLight.shadow.mapSize.set(1024, 1024);
       if (this.sunLight.shadow.map) {
         this.sunLight.shadow.map.dispose();
         this.sunLight.shadow.map = null;
@@ -87,8 +87,11 @@ export class RendererManager {
   }
 
   updateSunFollow(x: number, z: number): void {
-    this.sunLight.target.position.set(x, 0, z);
-    this.sunLight.position.set(x + 95, 130, z - 85);
+    // Snap shadow camera center to 2m increments to prevent shadow shimmer
+    const sx = Math.round(x * 0.5) * 2;
+    const sz = Math.round(z * 0.5) * 2;
+    this.sunLight.target.position.set(sx, 0, sz);
+    this.sunLight.position.set(sx + 95, 130, sz - 85);
   }
 
   render(dt: number): void {

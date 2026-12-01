@@ -5,11 +5,9 @@ import type { SwipeCanvas } from './swipeCanvas.js';
 interface TrackedPointer {
   id: number;
   side: 'left' | 'right';
-  startX: number;
-  startY: number;
-  startTime: number;
-  lastX: number;
-  lastY: number;
+  anchorY: number;
+  anchorTime: number;
+  prevY: number;
   gesture: 'none' | 'boost' | 'brake';
 }
 
@@ -27,6 +25,8 @@ export class TouchInputManager {
   private boostPulseUntil = 0;
   private pendingPowerUp = false;
   public autoGas = true;
+
+  private lastStateKey = '';
 
   public onInputChange?: (input: ControlInput, visual: TouchInputVisualState) => void;
 
@@ -48,12 +48,12 @@ export class TouchInputManager {
   triggerPowerUp(): void {
     this.pendingPowerUp = true;
     haptics.powerUpFire();
-    this.emitNow();
+    this.emitNow(true);
   }
 
   toggleAutoGas(): boolean {
     this.autoGas = !this.autoGas;
-    this.emitNow();
+    this.emitNow(true);
     return this.autoGas;
   }
 
@@ -66,21 +66,20 @@ export class TouchInputManager {
       // ignore if capture unavailable
     }
 
+    const now = performance.now();
     const side = e.clientX < window.innerWidth * 0.5 ? 'left' : 'right';
     this.pointers.set(e.pointerId, {
       id: e.pointerId,
       side,
-      startX: e.clientX,
-      startY: e.clientY,
-      startTime: performance.now(),
-      lastX: e.clientX,
-      lastY: e.clientY,
+      anchorY: e.clientY,
+      anchorTime: now,
+      prevY: e.clientY,
       gesture: 'none'
     });
 
     haptics.steerTap();
     this.swipeCanvas.spawnPoint(e.clientX, e.clientY, '#38BDF8', 18, 0.35);
-    this.emitNow();
+    this.emitNow(false);
   };
 
   private onPointerMove = (e: PointerEvent): void => {
@@ -88,20 +87,29 @@ export class TouchInputManager {
     if (!ptr) return;
     e.preventDefault();
 
-    ptr.lastX = e.clientX;
-    ptr.lastY = e.clientY;
-    const dy = e.clientY - ptr.startY;
-    const elapsed = performance.now() - ptr.startTime;
+    const now = performance.now();
+    const stepDy = e.clientY - ptr.prevY;
+    ptr.prevY = e.clientY;
 
-    if (ptr.gesture === 'none' && elapsed < 420) {
-      if (dy <= -34) {
-        ptr.gesture = 'boost';
-        this.boostPulseUntil = performance.now() + 550;
-        haptics.boost();
-      } else if (dy >= 34) {
-        ptr.gesture = 'brake';
-        haptics.brake();
-      }
+    // Rolling swipe anchor: reset if paused >380ms or reversing vertical direction
+    if (now - ptr.anchorTime > 380 || (Math.abs(stepDy) > 3 && Math.sign(stepDy) !== Math.sign(e.clientY - ptr.anchorY))) {
+      ptr.anchorY = e.clientY;
+      ptr.anchorTime = now;
+    }
+
+    const dy = e.clientY - ptr.anchorY;
+    if (dy <= -28 && ptr.gesture !== 'boost') {
+      ptr.gesture = 'boost';
+      this.boostPulseUntil = now + 900;
+      ptr.anchorY = e.clientY;
+      ptr.anchorTime = now;
+      haptics.boost();
+    } else if (dy >= 28 && ptr.gesture !== 'brake') {
+      ptr.gesture = 'brake';
+      this.boostPulseUntil = 0;
+      ptr.anchorY = e.clientY;
+      ptr.anchorTime = now;
+      haptics.brake();
     }
 
     const color =
@@ -111,13 +119,13 @@ export class TouchInputManager {
           ? '#E85D6C'
           : '#38BDF8';
     this.swipeCanvas.spawnPoint(e.clientX, e.clientY, color, 11, 0.28);
-    this.emitNow();
+    this.emitNow(false);
   };
 
   private onPointerUp = (e: PointerEvent): void => {
     if (!this.pointers.has(e.pointerId)) return;
     this.pointers.delete(e.pointerId);
-    this.emitNow();
+    this.emitNow(false);
   };
 
   getSnapshot(): { input: ControlInput; visual: TouchInputVisualState } {
@@ -136,7 +144,8 @@ export class TouchInputManager {
     const boostActive = heldBoost || performance.now() < this.boostPulseUntil;
     const steer = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
     const brake = heldBrake ? 1 : 0;
-    const throttle = brake > 0 ? 0 : this.autoGas || boostActive ? 1 : 0;
+    // NFS: No Limits style — keep throttle energized with autoGas (even when initiating drift!)
+    const throttle = this.autoGas || boostActive ? 1 : brake > 0 ? 0 : 0;
 
     const usePowerUp = this.pendingPowerUp;
     this.pendingPowerUp = false;
@@ -149,6 +158,7 @@ export class TouchInputManager {
         brake,
         boost: boostActive,
         usePowerUp,
+        autoGas: this.autoGas,
         timestamp: Date.now()
       },
       visual: {
@@ -161,10 +171,14 @@ export class TouchInputManager {
     };
   }
 
-  private emitNow(): void {
+  private emitNow(force: boolean): void {
     if (!this.onInputChange) return;
     const snap = this.getSnapshot();
-    this.onInputChange(snap.input, snap.visual);
+    const key = `${snap.visual.steerLeft}|${snap.visual.steerRight}|${snap.visual.boosting}|${snap.visual.braking}|${snap.visual.autoGas}|${snap.input.usePowerUp}`;
+    if (force || key !== this.lastStateKey) {
+      this.lastStateKey = key;
+      this.onInputChange(snap.input, snap.visual);
+    }
   }
 
   dispose(): void {

@@ -5,12 +5,12 @@ import { ControllerNetClient } from './netClient.js';
 import { SwipeCanvas } from './swipeCanvas.js';
 import { TouchInputManager, type TouchInputVisualState } from './touchInput.js';
 
-const root = document.getElementById('controller-root') as HTMLDivElement;
-const net = new ControllerNetClient();
-
 const params = new URLSearchParams(window.location.search);
 const urlRoom = params.get('room')?.trim().toUpperCase() || null;
 const urlSlot = params.get('slot') !== null ? Number(params.get('slot')) : undefined;
+
+const root = document.getElementById('controller-root') as HTMLDivElement;
+const net = new ControllerNetClient(urlRoom);
 
 let pairedRoom: string | null = null;
 let pairedSlot = 0;
@@ -122,8 +122,9 @@ function renderCockpit(): void {
 
       <div class="touch-deck" id="touch-deck">
         <div class="swipe-hints">
-          <span>Swipe Up: Boost</span>
-          <span>Swipe Down: Brake / Drift</span>
+          <span>Auto-Drive ON</span>
+          <span>Swipe Up: Nitro</span>
+          <span>Swipe Down: Drift</span>
         </div>
 
         <div id="gesture-badge" class="gesture-badge"></div>
@@ -157,13 +158,13 @@ function renderCockpit(): void {
     net.send({ type: 'input', input });
   };
 
-  // Steady 30Hz input heartbeat so held steer/brake stays continuous
+  // Steady 20Hz input heartbeat (prevents TCP bufferbloat over mobile internet)
   inputLoopId = window.setInterval(() => {
     if (!inputMgr) return;
     const { input, visual } = inputMgr.getSnapshot();
     updateCockpitVisuals(visual);
     net.send({ type: 'input', input });
-  }, 33);
+  }, 50);
 
   const puBtn = document.getElementById('btn-powerup') as HTMLButtonElement;
   puBtn.addEventListener('pointerdown', (e) => {
@@ -282,7 +283,11 @@ net.onMessage((msg) => {
       haptics.impact();
     }
   } else if (msg.type === 'error') {
-    if (!pairedRoom) renderJoinScreen(msg.message);
+    if (msg.code === 'RECONNECT_FAILED' && urlRoom) {
+      net.pair(urlRoom, urlSlot);
+    } else if (!pairedRoom) {
+      renderJoinScreen(msg.message);
+    }
   }
 });
 
