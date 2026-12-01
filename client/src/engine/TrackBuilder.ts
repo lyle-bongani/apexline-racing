@@ -35,6 +35,7 @@ export class TrackBuilder {
     this.buildInstancedArches(quality);
     this.buildCornerChevrons();
     this.buildCheckpointBeacons();
+    this.buildNeonBillboards();
     this.buildInstancedScenery(quality);
   }
 
@@ -583,17 +584,183 @@ export class TrackBuilder {
     return this.trackTex(tex);
   }
 
+  private createGroundTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+    const kind = this.track.theme.sceneryKind;
+
+    let seed = 9187;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    if (kind === 'harbor') {
+      // Shimmering dusk coastal ocean ripples & subtle amber-gold water glint striations
+      ctx.fillStyle = '#112030';
+      ctx.fillRect(0, 0, 512, 512);
+
+      for (let i = 0; i < 42; i++) {
+        const y = rand() * 512;
+        const h = 4 + rand() * 10;
+        const useWarm = rand() > 0.62;
+        ctx.fillStyle = useWarm ? 'rgba(60, 52, 64, 0.34)' : 'rgba(30, 56, 82, 0.42)';
+        for (const oy of [-512, 0, 512]) {
+          ctx.beginPath();
+          ctx.moveTo(0, y + oy);
+          for (let x = 0; x <= 512; x += 32) {
+            const wave = Math.sin((x / 512) * Math.PI * 4 + i * 0.9) * 3.5;
+            ctx.lineTo(x, y + oy + wave);
+          }
+          for (let x = 512; x >= 0; x -= 32) {
+            const wave = Math.sin((x / 512) * Math.PI * 4 + i * 0.9 + 0.6) * 3.5;
+            ctx.lineTo(x, y + oy + h + wave);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      for (let i = 0; i < 110; i++) {
+        const cx = rand() * 512;
+        const cy = rand() * 512;
+        const len = 28 + rand() * 76;
+        const isGlint = rand() > 0.72;
+        ctx.fillStyle = isGlint
+          ? `rgba(244, 162, 89, ${(0.08 + rand() * 0.14).toFixed(3)})`
+          : `rgba(88, 138, 178, ${(0.08 + rand() * 0.12).toFixed(3)})`;
+        for (const ox of [-512, 0, 512]) {
+          ctx.fillRect(cx + ox - len * 0.5, cy, len, isGlint ? 1.5 : 2);
+        }
+      }
+    } else if (kind === 'canyon') {
+      // Warm sun-baked ochre terrain with desert scrub patches & red-rock strata
+      ctx.fillStyle = '#2C221B';
+      ctx.fillRect(0, 0, 512, 512);
+
+      for (let i = 0; i < 18; i++) {
+        const baseY = (i / 18) * 512;
+        const bandH = 12 + rand() * 18;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(62, 46, 34, 0.55)' : 'rgba(74, 55, 39, 0.45)';
+        for (const oy of [-512, 0, 512]) {
+          ctx.beginPath();
+          ctx.moveTo(0, baseY + oy);
+          for (let x = 0; x <= 512; x += 32) {
+            const dy = Math.sin((x / 512) * Math.PI * 2 + i * 0.7) * 8;
+            ctx.lineTo(x, baseY + oy + dy);
+          }
+          for (let x = 512; x >= 0; x -= 32) {
+            const dy = Math.sin((x / 512) * Math.PI * 2 + i * 0.7) * 8;
+            ctx.lineTo(x, baseY + oy + bandH + dy);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      for (let i = 0; i < 3200; i++) {
+        const x = rand() * 512;
+        const y = rand() * 512;
+        ctx.fillStyle =
+          rand() > 0.48
+            ? `rgba(112, 82, 56, ${(0.06 + rand() * 0.1).toFixed(3)})`
+            : `rgba(28, 20, 15, ${(0.08 + rand() * 0.12).toFixed(3)})`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+
+      for (let i = 0; i < 36; i++) {
+        const px = rand() * 512;
+        const py = rand() * 512;
+        const r = 6 + rand() * 14;
+        const scrubColor = rand() > 0.45 ? 'rgba(68, 72, 44, 0.42)' : 'rgba(92, 62, 40, 0.36)';
+        for (const ox of [-512, 0, 512]) {
+          for (const oy of [-512, 0, 512]) {
+            if (px + ox < -r || px + ox > 512 + r || py + oy < -r || py + oy > 512 + r) continue;
+            ctx.fillStyle = scrubColor;
+            ctx.beginPath();
+            ctx.arc(px + ox, py + oy, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    } else {
+      // Dark wet urban asphalt/concrete city grid blocks
+      ctx.fillStyle = '#060910';
+      ctx.fillRect(0, 0, 512, 512);
+
+      const block = 128;
+      for (let gy = 0; gy < 512; gy += block) {
+        for (let gx = 0; gx < 512; gx += block) {
+          const grad = ctx.createLinearGradient(gx, gy, gx + block, gy + block);
+          grad.addColorStop(0, 'rgba(18, 28, 46, 0.45)');
+          grad.addColorStop(0.5, 'rgba(10, 16, 28, 0.15)');
+          grad.addColorStop(1, 'rgba(22, 34, 56, 0.38)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(gx + 2, gy + 2, block - 4, block - 4);
+        }
+      }
+
+      for (let i = 0; i < 2400; i++) {
+        const x = rand() * 512;
+        const y = rand() * 512;
+        ctx.fillStyle =
+          rand() > 0.5
+            ? `rgba(42, 64, 96, ${(0.04 + rand() * 0.08).toFixed(3)})`
+            : `rgba(2, 4, 8, ${(0.1 + rand() * 0.14).toFixed(3)})`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+
+      ctx.strokeStyle = '#0F1624';
+      ctx.lineWidth = 3;
+      for (let g = 0; g <= 512; g += 64) {
+        ctx.beginPath();
+        ctx.moveTo(g, 0);
+        ctx.lineTo(g, 512);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(0, g);
+        ctx.lineTo(512, g);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = 'rgba(46, 232, 255, 0.08)';
+      ctx.lineWidth = 1;
+      for (let g = 0; g < 512; g += 128) {
+        ctx.beginPath();
+        ctx.moveTo(g + 2, 0);
+        ctx.lineTo(g + 2, 512);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, g + 2);
+        ctx.lineTo(512, g + 2);
+        ctx.stroke();
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(36, 36);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return this.trackTex(tex);
+  }
+
   private buildEnvironment(): void {
     const kind = this.track.theme.sceneryKind;
     const groundGeo = this.trackGeo(new THREE.PlaneGeometry(1800, 1800));
     groundGeo.rotateX(-Math.PI / 2);
 
+    const groundTex = this.createGroundTexture();
     const groundSpec =
       kind === 'harbor'
-        ? { color: '#162536', roughness: 0.16, metalness: 0.72 }
+        ? { color: '#ffffff', map: groundTex, roughness: 0.16, metalness: 0.72 }
         : kind === 'canyon'
-          ? { color: '#2A231E', roughness: 0.92, metalness: 0.04 }
-          : { color: '#070A12', roughness: 0.34, metalness: 0.38 };
+          ? { color: '#ffffff', map: groundTex, roughness: 0.92, metalness: 0.04 }
+          : { color: '#ffffff', map: groundTex, roughness: 0.34, metalness: 0.38 };
 
     const groundMat = this.trackMat(new THREE.MeshStandardMaterial(groundSpec));
     const ground = new THREE.Mesh(groundGeo, groundMat);
@@ -795,6 +962,70 @@ export class TrackBuilder {
     this.group.add(railMesh);
   }
 
+  private createStartBannerTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.fillStyle = '#0A0E17';
+    ctx.fillRect(0, 0, 512, 128);
+
+    // Diagonal motorsport race stripes on left & right wings
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(8, 10, 496, 108);
+    ctx.clip();
+
+    const stripePalette = ['#2EE8FF', '#FF3B9A', '#E8EDF8'];
+    for (let i = 0; i < 3; i++) {
+      ctx.fillStyle = stripePalette[i];
+      ctx.globalAlpha = i === 2 ? 0.22 : 0.85;
+      const lx = 18 + i * 22;
+      ctx.beginPath();
+      ctx.moveTo(lx, 128);
+      ctx.lineTo(lx + 12, 128);
+      ctx.lineTo(lx + 42, 0);
+      ctx.lineTo(lx + 30, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      const rx = 494 - i * 22;
+      ctx.beginPath();
+      ctx.moveTo(rx, 128);
+      ctx.lineTo(rx - 12, 128);
+      ctx.lineTo(rx - 42, 0);
+      ctx.lineTo(rx - 30, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
+
+    // Cyan & magenta neon edge lines
+    ctx.fillStyle = '#2EE8FF';
+    ctx.fillRect(0, 4, 512, 5);
+    ctx.fillStyle = '#FF3B9A';
+    ctx.fillRect(0, 119, 512, 5);
+
+    ctx.strokeStyle = 'rgba(232, 237, 248, 0.22)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(10, 13, 492, 102);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 28px "Arial Black", "Segoe UI", sans-serif';
+    ctx.fillStyle = '#2EE8FF';
+    ctx.fillText('APEXLINE // START-FINISH', 256, 66);
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillText('APEXLINE // START-FINISH', 256, 63);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return this.trackTex(tex);
+  }
+
   private buildStartGantry(): void {
     const start = sampleTrackAtS(this.track, 0);
     const yaw = Math.atan2(start.tx, start.tz);
@@ -833,7 +1064,7 @@ export class TrackBuilder {
     lineMesh.receiveShadow = true;
     gantryGroup.add(lineMesh);
 
-    // Gantry pillars & crossbar
+    // Gantry pillars & structural crossbar
     const pillarGeo = this.trackGeo(new THREE.BoxGeometry(1.1, 8.2, 1.4));
     const pillarMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: '#1b202a', metalness: 0.5, roughness: 0.4 })
@@ -850,20 +1081,70 @@ export class TrackBuilder {
     rightPillar.castShadow = false;
     gantryGroup.add(rightPillar);
 
-    const barGeo = this.trackGeo(new THREE.BoxGeometry(this.track.width + 3.2, 1.5, 1.4));
+    const barGeo = this.trackGeo(new THREE.BoxGeometry(this.track.width + 3.2, 1.55, 1.4));
     const barMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#1b202a',
-        emissive: this.track.theme.accentHex,
-        emissiveIntensity: 0.45,
-        metalness: 0.4,
-        roughness: 0.35
+        color: '#141923',
+        metalness: 0.55,
+        roughness: 0.38
       })
     );
     const bar = new THREE.Mesh(barGeo, barMat);
     bar.position.set(0, 8.0, 0);
     bar.castShadow = false;
     gantryGroup.add(bar);
+
+    // Glowing LED Motorsport Start/Finish Banner (front & back faces)
+    const bannerTex = this.createStartBannerTexture();
+    const bannerGeo = this.trackGeo(new THREE.PlaneGeometry(this.track.width + 2.2, 1.28));
+    const bannerMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: bannerTex,
+        emissive: '#ffffff',
+        emissiveMap: bannerTex,
+        emissiveIntensity: 1.4,
+        roughness: 0.25,
+        metalness: 0.1,
+        toneMapped: false
+      })
+    );
+
+    const frontBanner = new THREE.Mesh(bannerGeo, bannerMat);
+    frontBanner.position.set(0, 8.0, 0.72);
+    frontBanner.castShadow = false;
+    gantryGroup.add(frontBanner);
+
+    const backBanner = new THREE.Mesh(bannerGeo, bannerMat);
+    backBanner.position.set(0, 8.0, -0.72);
+    backBanner.rotation.y = Math.PI;
+    backBanner.castShadow = false;
+    gantryGroup.add(backBanner);
+
+    // 5 Glowing Motorsport Start-Light Pods hanging along bottom of crossbar
+    const podHousingGeo = this.trackGeo(new THREE.BoxGeometry(0.62, 0.52, 0.84));
+    const podBulbGeo = this.trackGeo(new THREE.SphereGeometry(0.21, 12, 10));
+    const bulbMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#FF2A4B',
+        emissive: '#FF2A4B',
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+        toneMapped: false
+      })
+    );
+
+    for (const podX of [-3.4, -1.7, 0, 1.7, 3.4]) {
+      const housing = new THREE.Mesh(podHousingGeo, pillarMat);
+      housing.position.set(podX, 6.96, 0);
+      housing.castShadow = false;
+      gantryGroup.add(housing);
+
+      const bulb = new THREE.Mesh(podBulbGeo, bulbMat);
+      bulb.position.set(podX, 6.96, 0);
+      bulb.scale.set(1, 1, 2.2);
+      bulb.castShadow = false;
+      gantryGroup.add(bulb);
+    }
 
     this.group.add(gantryGroup);
   }
@@ -904,12 +1185,40 @@ export class TrackBuilder {
 
   private buildRamps(): void {
     const rampTex = this.createChevronTexture('#E5A93C', '#242934');
+    const wedgeMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#1E2430',
+        roughness: 0.5,
+        metalness: 0.55
+      })
+    );
     const rampMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: rampTex,
         emissive: '#E5A93C',
-        emissiveIntensity: 0.18,
-        roughness: 0.55
+        emissiveMap: rampTex,
+        emissiveIntensity: 0.24,
+        roughness: 0.5,
+        polygonOffset: true,
+        polygonOffsetFactor: -1
+      })
+    );
+    const amberStripMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#FFB347',
+        emissive: '#FFB347',
+        emissiveIntensity: 2.1,
+        roughness: 0.2,
+        toneMapped: false
+      })
+    );
+    const cyanStripMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#2EE8FF',
+        emissive: '#2EE8FF',
+        emissiveIntensity: 2.1,
+        roughness: 0.2,
+        toneMapped: false
       })
     );
 
@@ -927,18 +1236,66 @@ export class TrackBuilder {
 
       const length = Math.hypot(ex - sx, ez - sz);
       const yaw = Math.atan2(ex - sx, ez - sz);
-      const angle = Math.atan2(ramp.height, length);
+      const roadPitch = Math.atan2(spEnd.y - spStart.y, length);
 
-      // Wedge geometry: box tilted up to height
-      const geo = this.trackGeo(new THREE.BoxGeometry(rampWidth, 0.35, length));
-      const mesh = new THREE.Mesh(geo, rampMat);
-      mesh.position.set((sx + ex) * 0.5, (spStart.y + spEnd.y) * 0.5 + ramp.height * 0.5, (sz + ez) * 0.5);
-      mesh.rotation.order = 'YXZ';
-      mesh.rotation.y = yaw;
-      mesh.rotation.x = -angle;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.group.add(mesh);
+      const rampGroup = new THREE.Group();
+      rampGroup.position.set(sx, spStart.y + 0.02, sz);
+      rampGroup.rotation.order = 'YXZ';
+      rampGroup.rotation.y = yaw;
+      rampGroup.rotation.x = -roadPitch;
+
+      // Solid sculpted extruded triangle wedge: 0..length runs along +Z up to ramp.height
+      const shape = new THREE.Shape();
+      shape.moveTo(0, 0);
+      shape.lineTo(length, 0);
+      shape.lineTo(length, ramp.height);
+      shape.closePath();
+
+      const wedgeGeo = this.trackGeo(
+        new THREE.ExtrudeGeometry(shape, { depth: rampWidth, bevelEnabled: false })
+      );
+      wedgeGeo.translate(0, 0, -rampWidth * 0.5);
+      wedgeGeo.rotateY(-Math.PI / 2);
+      wedgeGeo.computeVertexNormals();
+
+      const wedgeMesh = new THREE.Mesh(wedgeGeo, wedgeMat);
+      wedgeMesh.castShadow = true;
+      wedgeMesh.receiveShadow = true;
+      rampGroup.add(wedgeMesh);
+
+      // Sloped chevron launch deck
+      const slopeLen = Math.hypot(length, ramp.height);
+      const slopeAngle = Math.atan2(ramp.height, length);
+      const deckGeo = this.trackGeo(
+        new THREE.PlaneGeometry(Math.max(0.5, rampWidth - 0.34), slopeLen)
+      );
+      deckGeo.rotateX(-Math.PI / 2);
+      deckGeo.rotateY(Math.PI);
+
+      const deckMesh = new THREE.Mesh(deckGeo, rampMat);
+      deckMesh.position.set(0, ramp.height * 0.5 + 0.02, length * 0.5);
+      deckMesh.rotation.x = -slopeAngle;
+      deckMesh.castShadow = false;
+      deckMesh.receiveShadow = true;
+      rampGroup.add(deckMesh);
+
+      // Twin glowing neon amber & cyan guide strips along left/right sloped top edges
+      const stripGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.1, slopeLen));
+      const edgeOffset = Math.max(0.25, rampWidth * 0.5 - 0.08);
+
+      const leftStrip = new THREE.Mesh(stripGeo, amberStripMat);
+      leftStrip.position.set(-edgeOffset, ramp.height * 0.5 + 0.05, length * 0.5);
+      leftStrip.rotation.x = -slopeAngle;
+      leftStrip.castShadow = false;
+      rampGroup.add(leftStrip);
+
+      const rightStrip = new THREE.Mesh(stripGeo, cyanStripMat);
+      rightStrip.position.set(edgeOffset, ramp.height * 0.5 + 0.05, length * 0.5);
+      rightStrip.rotation.x = -slopeAngle;
+      rightStrip.castShadow = false;
+      rampGroup.add(rightStrip);
+
+      this.group.add(rampGroup);
     }
   }
 
@@ -1337,6 +1694,203 @@ export class TrackBuilder {
     bases.instanceMatrix.needsUpdate = true;
     fins.instanceMatrix.needsUpdate = true;
     this.group.add(bases, fins);
+  }
+
+  private createBillboardTexture(
+    headline: string,
+    subline: string,
+    frameHex: string,
+    accentHex: string
+  ): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.fillStyle = '#090D16';
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Subtle diagonal speed-line accents
+    ctx.fillStyle = accentHex;
+    ctx.globalAlpha = 0.14;
+    for (let x = -30; x < 280; x += 28) {
+      ctx.beginPath();
+      ctx.moveTo(x, 128);
+      ctx.lineTo(x + 12, 128);
+      ctx.lineTo(x + 42, 0);
+      ctx.lineTo(x + 30, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Glowing neon outer frame & inner bracket
+    ctx.strokeStyle = frameHex;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(4, 4, 248, 120);
+
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(12, 12, 232, 104);
+
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(12, 12, 36, 5);
+    ctx.fillRect(208, 111, 36, 5);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 24px "Arial Black", "Segoe UI", sans-serif';
+    ctx.fillStyle = frameHex;
+    ctx.fillText(headline, 128, 52);
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillText(headline, 128, 50);
+
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(38, 77, 180, 24);
+    ctx.font = '800 13px "Arial Black", "Segoe UI", sans-serif';
+    ctx.fillStyle = '#080B12';
+    ctx.fillText(subline, 128, 90);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return this.trackTex(tex);
+  }
+
+  private buildNeonBillboards(): void {
+    const samples = this.track.samples;
+    const n = samples.length;
+    if (n < 20) return;
+
+    const halfW = this.track.width * 0.5;
+    const lateral = halfW + 4.4;
+    const minSampleGap = Math.max(4, Math.floor(n / 18));
+
+    interface BillboardPlacement {
+      px: number;
+      py: number;
+      pz: number;
+      faceYaw: number;
+    }
+
+    const placements: BillboardPlacement[] = [];
+    const pickedIndices: number[] = [];
+
+    const tryCollect = (maxCross: number): void => {
+      for (let i = 8; i < n - 10; i += 2) {
+        if (placements.length >= 14) break;
+        if (pickedIndices.some((prevIdx) => Math.abs(prevIdx - i) < minSampleGap)) continue;
+
+        const prev = samples[(i - 2 + n) % n];
+        const sp = samples[i];
+        const next = samples[(i + 2) % n];
+        const cross = prev.tx * next.tz - prev.tz * next.tx;
+        if (Math.abs(cross) > maxCross) continue;
+
+        const side = placements.length % 2 === 0 ? 1 : -1;
+        const px = sp.x + sp.nx * side * lateral;
+        const pz = sp.z + sp.nz * side * lateral;
+        if (!this.isSafePropSpot(px, pz, halfW + 3.5)) continue;
+
+        const yaw = Math.atan2(sp.tx, sp.tz);
+        placements.push({
+          px,
+          py: sp.y + 3.4,
+          pz,
+          faceYaw: yaw + side * 0.28
+        });
+        pickedIndices.push(i);
+      }
+    };
+
+    tryCollect(0.05);
+    if (placements.length < 10) {
+      tryCollect(0.12);
+    }
+    if (placements.length === 0) return;
+
+    const texA = this.createBillboardTexture('APEXLINE NITRO', 'TURBO GP // SERIES', '#2EE8FF', '#FF3B9A');
+    const texB = this.createBillboardTexture('DRIFT CLUB', 'BLUR ZONE // PRO', '#FFB347', '#2EE8FF');
+
+    const matA = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: texA,
+        emissive: '#ffffff',
+        emissiveMap: texA,
+        emissiveIntensity: 1.35,
+        roughness: 0.3,
+        metalness: 0.15,
+        toneMapped: false
+      })
+    );
+    const matB = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: texB,
+        emissive: '#ffffff',
+        emissiveMap: texB,
+        emissiveIntensity: 1.35,
+        roughness: 0.3,
+        metalness: 0.15,
+        toneMapped: false
+      })
+    );
+    const poleMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#171c26',
+        roughness: 0.5,
+        metalness: 0.55
+      })
+    );
+
+    const boardGeo = this.trackGeo(new THREE.BoxGeometry(5.4, 2.5, 0.26));
+    const poleGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 3.8, 0.24));
+
+    const countA = Math.ceil(placements.length / 2);
+    const countB = Math.floor(placements.length / 2);
+    const boardsA = new THREE.InstancedMesh(boardGeo, matA, countA);
+    const boardsB = countB > 0 ? new THREE.InstancedMesh(boardGeo, matB, countB) : null;
+    const poles = new THREE.InstancedMesh(poleGeo, poleMat, placements.length * 2);
+
+    boardsA.castShadow = false;
+    if (boardsB) boardsB.castShadow = false;
+    poles.castShadow = false;
+
+    const dummy = new THREE.Object3D();
+    let idxA = 0;
+    let idxB = 0;
+    let poleIdx = 0;
+
+    for (let k = 0; k < placements.length; k++) {
+      const p = placements[k];
+      dummy.position.set(p.px, p.py, p.pz);
+      dummy.rotation.set(0, p.faceYaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+
+      if (k % 2 === 0 || !boardsB) {
+        boardsA.setMatrixAt(idxA++, dummy.matrix);
+      } else {
+        boardsB.setMatrixAt(idxB++, dummy.matrix);
+      }
+
+      const cosY = Math.cos(p.faceYaw);
+      const sinY = Math.sin(p.faceYaw);
+      for (const offset of [-1.75, 1.75]) {
+        dummy.position.set(p.px + cosY * offset, p.py - 1.9, p.pz - sinY * offset);
+        dummy.rotation.set(0, p.faceYaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        poles.setMatrixAt(poleIdx++, dummy.matrix);
+      }
+    }
+
+    boardsA.instanceMatrix.needsUpdate = true;
+    poles.instanceMatrix.needsUpdate = true;
+    this.group.add(boardsA, poles);
+    if (boardsB) {
+      boardsB.instanceMatrix.needsUpdate = true;
+      this.group.add(boardsB);
+    }
   }
 
   private buildInstancedScenery(quality: QualityPreset): void {

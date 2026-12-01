@@ -196,7 +196,11 @@ export class RaceHud {
   private lastNitro = -1;
   private lastNitroLit = -1;
   private lastBoosting = false;
-  private lastStatusKey: '' | 'boost' | 'drift' | 'shield' = '';
+  private lastStatusKey: '' | 'boost' | 'drift' | 'draft' | 'shield' = '';
+  private driftMeters = 0;
+  private lastDriftHudAt = 0;
+  private lastDrafting = false;
+  private lastDriftMetersShown = -1;
   private lastPerfText = '';
   private isMuted = false;
 
@@ -528,6 +532,13 @@ export class RaceHud {
     this.mirrorEl.classList.remove('has-threat');
     this.mirrorThreatEl.classList.remove('threat-alert');
     this.mirrorThreatEl.setAttribute('aria-hidden', 'true');
+    this.driftMeters = 0;
+    this.lastDriftHudAt = 0;
+    this.lastDrafting = false;
+    this.lastDriftMetersShown = -1;
+    this.lastStatusKey = '';
+    this.driftPillEl.className = 'status-pill';
+    this.driftPillEl.setAttribute('aria-hidden', 'true');
     for (let i = 0; i < this.mirrorDots.length; i++) {
       const dot = this.mirrorDots[i];
       if (dot.lastVisible) {
@@ -702,8 +713,8 @@ export class RaceHud {
       this.perfEl.className = `pill tabular ${fps >= 50 ? 'perf-good' : fps >= 30 ? 'perf-warn' : 'perf-bad'}`;
     }
 
+    const now = performance.now();
     if (this.perfOpen && this.perfMonitor) {
-      const now = performance.now();
       if (now - this.lastPerfPanelAt >= 160) {
         this.lastPerfPanelAt = now;
         this.renderPerfPanel();
@@ -731,27 +742,57 @@ export class RaceHud {
       this.speedoCardEl.classList.toggle('boosting', isBoosting);
     }
 
-    const statusKey: '' | 'boost' | 'drift' | 'shield' = isBoosting
+    const isDrafting = Boolean(car.drafting);
+    if (isDrafting !== this.lastDrafting) {
+      this.lastDrafting = isDrafting;
+    }
+    if (car.drifting) {
+      this.driftMeters = Math.min(9999, this.driftMeters + Math.max(0, car.speed) * 0.066);
+    } else {
+      this.driftMeters = 0;
+      this.lastDriftMetersShown = -1;
+    }
+
+    const statusKey: '' | 'boost' | 'drift' | 'draft' | 'shield' = isBoosting
       ? 'boost'
       : car.drifting
         ? 'drift'
-        : car.shieldTimer > 0
-          ? 'shield'
-          : '';
-    if (statusKey !== this.lastStatusKey) {
+        : isDrafting
+          ? 'draft'
+          : car.shieldTimer > 0
+            ? 'shield'
+            : '';
+
+    const roundedDrift = Math.round(this.driftMeters);
+    const driftTextNeedsUpdate =
+      statusKey === 'drift' &&
+      roundedDrift !== this.lastDriftMetersShown &&
+      now - this.lastDriftHudAt >= 80;
+
+    if (statusKey !== this.lastStatusKey || driftTextNeedsUpdate) {
+      const keyChanged = statusKey !== this.lastStatusKey;
       this.lastStatusKey = statusKey;
       if (statusKey === '') {
-        this.driftPillEl.className = 'status-pill';
-        this.driftPillEl.setAttribute('aria-hidden', 'true');
+        if (keyChanged) {
+          this.driftPillEl.className = 'status-pill';
+          this.driftPillEl.setAttribute('aria-hidden', 'true');
+        }
       } else {
-        this.driftPillTextEl.textContent =
-          statusKey === 'boost'
-            ? 'NITRO SURGE'
-            : statusKey === 'drift'
-              ? 'DRIFT +NITRO'
-              : 'SHIELD ACTIVE';
-        this.driftPillEl.className = `status-pill visible is-${statusKey}`;
-        this.driftPillEl.setAttribute('aria-hidden', 'false');
+        if (statusKey === 'boost') {
+          this.driftPillTextEl.textContent = 'NITRO SURGE';
+        } else if (statusKey === 'drift') {
+          this.lastDriftMetersShown = roundedDrift;
+          this.lastDriftHudAt = now;
+          this.driftPillTextEl.textContent = `DRIFT ${roundedDrift}m +NITRO`;
+        } else if (statusKey === 'draft') {
+          this.driftPillTextEl.textContent = 'SLIPSTREAM +NITRO';
+        } else {
+          this.driftPillTextEl.textContent = 'SHIELD ACTIVE';
+        }
+        if (keyChanged) {
+          this.driftPillEl.className = `status-pill visible is-${statusKey}`;
+          this.driftPillEl.setAttribute('aria-hidden', 'false');
+        }
       }
     }
 

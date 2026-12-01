@@ -51,6 +51,7 @@ export interface VehicleNetState {
   grounded: boolean;
   drifting: boolean;
   boosting: boolean;
+  drafting?: boolean;
   boostPadTimer: number;
   shieldTimer: number;
   stunTimer: number;
@@ -144,6 +145,7 @@ export type ClientToServerMessage =
   | { type: 'reconnect'; roomCode: string; clientToken: string; role: 'desktop' | 'controller' }
   | { type: 'select_track'; trackId: TrackId }
   | { type: 'set_laps'; totalLaps: number }
+  | { type: 'set_color'; color: string }
   | { type: 'add_bot' }
   | { type: 'remove_bot'; slot?: number }
   | { type: 'start_race' }

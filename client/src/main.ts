@@ -55,6 +55,10 @@ const lobbyView = new LobbyView({
   },
   onSelectTrack: (trackId) => socket.send({ type: 'select_track', trackId }),
   onSetLaps: (totalLaps) => socket.send({ type: 'set_laps', totalLaps }),
+  onSelectColor: (color) => {
+    gameScene.setShowroomColor(color);
+    socket.send({ type: 'set_color', color });
+  },
   onAddBot: () => socket.send({ type: 'add_bot' }),
   onRemoveBot: () => socket.send({ type: 'remove_bot' }),
   onStartRace: () => socket.send({ type: 'start_race' }),

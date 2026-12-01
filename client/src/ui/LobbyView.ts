@@ -51,6 +51,15 @@ const QUALITY_LABELS: Record<QualityPreset, string> = {
 
 const SVG_LANE_WIDTH = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" style="flex-shrink:0;"><path d="M2 2.5v11M14 2.5v11M8 2.5v2M8 11.5v2M4.5 8h7M6 6.2 4.2 8 6 9.8M10 6.2 11.8 8 10 9.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
+const PAINT_SWATCHES: ReadonlyArray<{ hex: string; label: string }> = [
+  { hex: '#FF3B9A', label: 'Miami Magenta' },
+  { hex: '#FFB347', label: 'Solar Gold' },
+  { hex: '#2EE8FF', label: 'Electric Cyan' },
+  { hex: '#E63946', label: 'Rosso Corsa' },
+  { hex: '#34D399', label: 'Emerald Viper' },
+  { hex: '#94A3B8', label: 'Stealth Carbon' }
+];
+
 export interface NetworkInfo {
   port: number;
   lanIp: string | null;
@@ -64,6 +73,7 @@ export interface LobbyCallbacks {
   onJoinRoom: (code: string) => void;
   onSelectTrack: (trackId: TrackId) => void;
   onSetLaps: (laps: number) => void;
+  onSelectColor: (colorHex: string) => void;
   onAddBot: () => void;
   onRemoveBot: () => void;
   onStartRace: () => void;
@@ -276,6 +286,16 @@ export class LobbyView {
             </div>
           </section>
 
+          <section class="pit-section paint-picker-row">
+            <span class="paint-picker-label">Paint</span>
+            <div class="paint-picker-bar" role="group" aria-label="Vehicle Paint">
+              ${PAINT_SWATCHES.map((p) => {
+                const isActive = (mySlot?.color ?? '').toUpperCase() === p.hex.toUpperCase();
+                return `<button type="button" class="paint-swatch${isActive ? ' active' : ''}" data-paint="${p.hex}" style="--swatch-color:${p.hex};" title="${p.label}" aria-label="${p.label}" aria-pressed="${isActive ? 'true' : 'false'}"></button>`;
+              }).join('')}
+            </div>
+          </section>
+
           <section class="pit-section pit-grid">
             <div class="pit-section-head">
               <h2 class="panel-title">Starting Grid (${lobby?.slots.length ?? 0}/6)</h2>
@@ -397,6 +417,20 @@ export class LobbyView {
     this.el.querySelectorAll<HTMLButtonElement>('[data-laps]').forEach((btn) => {
       btn.onclick = () => {
         this.callbacks.onSetLaps(Number(btn.dataset.laps));
+      };
+    });
+
+    const paintButtons = this.el.querySelectorAll<HTMLButtonElement>('[data-paint]');
+    paintButtons.forEach((btn) => {
+      btn.onclick = () => {
+        const hex = btn.dataset.paint;
+        if (!hex) return;
+        paintButtons.forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        this.callbacks.onSelectColor(hex);
       };
     });
 

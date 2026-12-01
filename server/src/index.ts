@@ -294,6 +294,18 @@ wss.on('connection', (ws: AliveWebSocket) => {
         break;
       }
 
+      case 'set_color': {
+        const meta = roomManager.getMeta(ws);
+        if (!meta) return;
+        const room = roomManager.getRoom(meta.roomCode);
+        const slot = room?.slots.find((s) => s.slot === meta.slot);
+        if (!room || !slot || room.phase !== 'lobby') return;
+        if (typeof parsed.color !== 'string' || !/^#[0-9A-Fa-f]{6}$/.test(parsed.color)) return;
+        slot.color = parsed.color.toUpperCase();
+        raceEngine.broadcastLobby(room);
+        break;
+      }
+
       case 'add_bot': {
         const meta = roomManager.getMeta(ws);
         if (!meta) return;

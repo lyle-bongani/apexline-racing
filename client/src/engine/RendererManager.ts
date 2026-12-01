@@ -22,7 +22,7 @@ export class RendererManager {
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
   private useBloom = true;
-  private bloomScale = 0.35;
+  private bloomScale = 0.30;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -88,20 +88,23 @@ export class RendererManager {
   applyQuality(preset: QualityPreset): void {
     this.quality = preset;
     if (preset === 'low') {
+      this.scene.environment = null;
       this.useBloom = false;
       this.bloomPass.enabled = false;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.85));
       this.renderer.shadowMap.enabled = false;
     } else if (preset === 'medium') {
+      this.scene.environment = this.envRT.texture;
       this.useBloom = true;
       this.bloomPass.enabled = true;
-      this.bloomScale = 0.35;
+      this.bloomScale = 0.30;
       this.bloomPass.threshold = 1.15;
-      this.bloomPass.strength = 0.46;
-      this.bloomPass.radius = 0.42;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
+      this.bloomPass.strength = 0.44;
+      this.bloomPass.radius = 0.40;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.92));
       this.renderer.shadowMap.enabled = false;
     } else {
+      this.scene.environment = this.envRT.texture;
       this.useBloom = true;
       this.bloomPass.enabled = true;
       this.bloomScale = 0.5;

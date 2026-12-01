@@ -10,6 +10,8 @@ const FLAME_CORE_CYAN = new THREE.Color('#B8F4FF');
 const UNDERGLOW_CYAN = new THREE.Color('#22D3EE');
 const UNDERGLOW_AMBER = new THREE.Color('#FF9F1C');
 const tempUnderglowColor = new THREE.Color();
+const tempChassisVec = new THREE.Vector3();
+const tempChassisMat4 = new THREE.Matrix4();
 const prevCarSpeeds = new WeakMap<CarVisualInstance, number>();
 const baseUnderglowColors = new WeakMap<THREE.MeshBasicMaterial, THREE.Color>();
 
@@ -25,12 +27,107 @@ export interface CarVisualInstance {
   flameMeshes: [THREE.Mesh, THREE.Mesh];
   flameCoreMeshes?: [THREE.Mesh, THREE.Mesh];
   underglowMat?: THREE.MeshBasicMaterial;
+  paintMaterials?: THREE.MeshStandardMaterial[];
+  sideSkirtMat?: THREE.MeshStandardMaterial;
   shieldMesh: THREE.Mesh;
   tagSprite: THREE.Sprite;
   powerUpBadgeSprite?: THREE.Sprite;
   modelFrontWheels?: THREE.Object3D[];
   modelAllWheels?: THREE.Object3D[];
+  modelWheelSpinDir?: 1 | -1;
   dispose: () => void;
+}
+
+function disposeObject3DResources(obj: THREE.Object3D): void {
+  obj.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry?.dispose();
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of mats) {
+      m?.dispose();
+    }
+  });
+}
+
+function orientChassisForwardZ(chassisScene: THREE.Object3D): void {
+  chassisScene.updateMatrixWorld(true);
+  const rawBox = new THREE.Box3().setFromObject(chassisScene);
+  const rawSize = rawBox.getSize(new THREE.Vector3());
+
+  if (rawSize.x > rawSize.z * 1.15) {
+    chassisScene.rotation.y = Math.PI / 2;
+    chassisScene.updateMatrixWorld(true);
+  }
+
+  const box = new THREE.Box3().setFromObject(chassisScene);
+  const centerZ = (box.min.z + box.max.z) * 0.5;
+  const lenZ = Math.max(0.1, box.max.z - box.min.z);
+
+  let rearHintZ = 0;
+  let rearHintCount = 0;
+  let frontHintZ = 0;
+  let frontHintCount = 0;
+  const meshBox = new THREE.Box3();
+  const meshCenter = new THREE.Vector3();
+
+  chassisScene.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const n = mesh.name;
+    if (/tail|rear|brake/i.test(n)) {
+      meshBox.setFromObject(mesh);
+      meshBox.getCenter(meshCenter);
+      rearHintZ += meshCenter.z;
+      rearHintCount++;
+    } else if (/head|front/i.test(n)) {
+      meshBox.setFromObject(mesh);
+      meshBox.getCenter(meshCenter);
+      frontHintZ += meshCenter.z;
+      frontHintCount++;
+    }
+  });
+
+  if (rearHintCount > 0 || frontHintCount > 0) {
+    const rearAvg = rearHintCount > 0 ? rearHintZ / rearHintCount : centerZ;
+    const frontAvg = frontHintCount > 0 ? frontHintZ / frontHintCount : centerZ;
+    if ((rearHintCount > 0 && rearAvg > centerZ) || (frontHintCount > 0 && frontAvg < centerZ)) {
+      chassisScene.rotation.y += Math.PI;
+    }
+    return;
+  }
+
+  const posZLimit = box.max.z - lenZ * 0.2;
+  const negZLimit = box.min.z + lenZ * 0.2;
+  let posZMaxY = -Infinity;
+  let negZMaxY = -Infinity;
+
+  chassisScene.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry || /shadow/i.test(mesh.name)) return;
+    const pos = mesh.geometry.attributes.position;
+    if (!pos) return;
+    tempChassisMat4.copy(mesh.matrixWorld);
+    const step = Math.max(1, Math.floor(pos.count / 2000));
+    for (let i = 0; i < pos.count; i += step) {
+      tempChassisVec.fromBufferAttribute(pos, i).applyMatrix4(tempChassisMat4);
+      if (tempVecInRange(tempChassisVec.z, posZLimit, true) && tempChassisVec.y > posZMaxY) {
+        posZMaxY = tempChassisVec.y;
+      }
+      if (tempVecInRange(tempChassisVec.z, negZLimit, false) && tempChassisVec.y > negZMaxY) {
+        negZMaxY = tempChassisVec.y;
+      }
+    }
+  });
+
+  const height = Math.max(0.1, box.max.y - box.min.y);
+  if (posZMaxY > -Infinity && negZMaxY > -Infinity && posZMaxY > negZMaxY + height * 0.05) {
+    chassisScene.rotation.y += Math.PI;
+  }
+}
+
+function tempVecInRange(z: number, limit: number, greater: boolean): boolean {
+  return greater ? z >= limit : z <= limit;
 }
 
 function createExtrudedProfile(
@@ -899,6 +996,8 @@ export class CarFactory {
       flameMeshes: [flameL, flameR],
       flameCoreMeshes: [flameCoreL, flameCoreR],
       underglowMat,
+      paintMaterials: [paintMat],
+      sideSkirtMat: sideSkirtTrimMat,
       shieldMesh,
       tagSprite,
       modelFrontWheels: [],
@@ -914,88 +1013,283 @@ export class CarFactory {
       }
     };
 
-    // Asynchronously load & swap in the real Draco-compressed Ferrari 458 Italia .glb
-    void sharedAssetLoader.loadDracoModel('/models/ferrari.glb').then((carScene) => {
-      if (!carScene || isDisposed) {
-        if (carScene) {
-          carScene.traverse((o) => {
-            if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose();
-          });
-        }
-        return;
-      }
-
-      // Normalize Ferrari scale (~4.45m length), center X/Z, sit tires flush on y=0, orient forward +Z
-      carScene.rotation.y = Math.PI;
-      carScene.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(carScene);
-      const size = box.getSize(new THREE.Vector3());
-      const center = box.getCenter(new THREE.Vector3());
-      const scale = 4.45 / Math.max(0.1, size.z);
-
-      const ferrariHolder = new THREE.Group();
-      carScene.scale.setScalar(scale);
-      carScene.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-      ferrariHolder.add(carScene);
-
-      const bodyPbrMat = new THREE.MeshStandardMaterial({
-        color: colorHex,
-        metalness: 0.72,
-        roughness: 0.16,
-        envMapIntensity: 1.35
-      });
-      const ferrariGlassMat = new THREE.MeshStandardMaterial({
-        color: '#070b12',
-        metalness: 0.94,
-        roughness: 0.06,
-        envMapIntensity: 1.45
-      });
-      asyncDisposablesMat.push(bodyPbrMat, ferrariGlassMat);
-
-      carScene.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        asyncDisposablesGeo.push(mesh.geometry);
-        const origMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const m of origMats) {
-          if (m) asyncDisposablesMat.push(m);
-        }
-
-        // Remove any baked flat floor shadow plane shipped inside ferrari.glb
-        if (/shadow/i.test(mesh.name)) {
-          mesh.visible = false;
+    if (slot % 2 === 0) {
+      // Asynchronously load & swap in the real Draco-compressed Ferrari 458 Italia .glb
+      void sharedAssetLoader.loadDracoModel('/models/ferrari.glb').then((carScene) => {
+        if (!carScene || isDisposed) {
+          if (carScene) disposeObject3DResources(carScene);
           return;
         }
 
-        mesh.castShadow = mesh.name === 'body';
-        mesh.receiveShadow = false;
+        // Normalize Ferrari scale (~4.45m length), center X/Z, sit tires flush on y=0, orient forward +Z
+        carScene.rotation.y = Math.PI;
+        carScene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(carScene);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        const scale = 4.45 / Math.max(0.1, size.z);
 
-        const matName = !Array.isArray(mesh.material) ? mesh.material?.name || '' : '';
-        if (mesh.name === 'body' || matName === 'Body_Color') {
-          mesh.material = bodyPbrMat;
-        } else if (mesh.name === 'glass' || matName === 'Glass_Gray') {
-          mesh.material = ferrariGlassMat;
-        } else if (mesh.name === 'lights_red' || matName === 'Taillight_Glass') {
-          mesh.material = tailLightMat;
+        const ferrariHolder = new THREE.Group();
+        carScene.scale.setScalar(scale);
+        carScene.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+        ferrariHolder.add(carScene);
+
+        const bodyPbrMat = new THREE.MeshStandardMaterial({
+          color: paintMat.color,
+          metalness: 0.72,
+          roughness: 0.16,
+          envMapIntensity: 1.35
+        });
+        const ferrariGlassMat = new THREE.MeshStandardMaterial({
+          color: '#070b12',
+          metalness: 0.94,
+          roughness: 0.06,
+          envMapIntensity: 1.45
+        });
+        asyncDisposablesMat.push(bodyPbrMat, ferrariGlassMat);
+        instance.paintMaterials?.push(bodyPbrMat);
+
+        carScene.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          asyncDisposablesGeo.push(mesh.geometry);
+          const origMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of origMats) {
+            if (m) asyncDisposablesMat.push(m);
+          }
+
+          // Remove any baked flat floor shadow plane shipped inside ferrari.glb
+          if (/shadow/i.test(mesh.name)) {
+            mesh.visible = false;
+            return;
+          }
+
+          mesh.castShadow = mesh.name === 'body';
+          mesh.receiveShadow = false;
+
+          const matName = !Array.isArray(mesh.material) ? mesh.material?.name || '' : '';
+          if (mesh.name === 'body' || matName === 'Body_Color') {
+            mesh.material = bodyPbrMat;
+          } else if (mesh.name === 'glass' || matName === 'Glass_Gray') {
+            mesh.material = ferrariGlassMat;
+          } else if (mesh.name === 'lights_red' || matName === 'Taillight_Glass') {
+            mesh.material = tailLightMat;
+          }
+        });
+
+        const wFl = carScene.getObjectByName('wheel_fl');
+        const wFr = carScene.getObjectByName('wheel_fr');
+        const wRl = carScene.getObjectByName('wheel_rl');
+        const wRr = carScene.getObjectByName('wheel_rr');
+
+        if (wFl) wFl.rotation.order = 'YXZ';
+        if (wFr) wFr.rotation.order = 'YXZ';
+        if (wFl && wFr) instance.modelFrontWheels = [wFl, wFr];
+        instance.modelAllWheels = [wFl, wFr, wRl, wRr].filter((w): w is THREE.Object3D => Boolean(w));
+        instance.modelWheelSpinDir = -1;
+
+        placeholderGroup.visible = false;
+        placeholderWheelGroup.visible = false;
+        bodyGroup.add(ferrariHolder);
+      });
+    } else {
+      // Alternating rival vehicles use lightweight Draco chassis + separate wheel clones for Vega 8 triangle savings
+      void Promise.all([
+        sharedAssetLoader.loadDracoModel('/models/chassis-draco.glb'),
+        sharedAssetLoader.loadDracoModel('/models/wheel-draco.glb')
+      ]).then(([chassisScene, wheelScene]) => {
+        if (isDisposed) {
+          if (chassisScene) disposeObject3DResources(chassisScene);
+          if (wheelScene) disposeObject3DResources(wheelScene);
+          return;
+        }
+
+        if (chassisScene) {
+          orientChassisForwardZ(chassisScene);
+          chassisScene.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(chassisScene);
+          const size = box.getSize(new THREE.Vector3());
+          const center = box.getCenter(new THREE.Vector3());
+          const scale = 4.4 / Math.max(0.1, size.z);
+
+          const chassisHolder = new THREE.Group();
+          chassisScene.scale.setScalar(scale);
+          chassisScene.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+          chassisHolder.add(chassisScene);
+
+          const chassisPaintMat = new THREE.MeshStandardMaterial({
+            color: paintMat.color,
+            metalness: 0.72,
+            roughness: 0.16,
+            envMapIntensity: 1.35
+          });
+          const chassisGlassMat = new THREE.MeshStandardMaterial({
+            color: '#070b12',
+            metalness: 0.94,
+            roughness: 0.06,
+            envMapIntensity: 1.45
+          });
+          const chassisTrimMat = new THREE.MeshStandardMaterial({
+            color: '#171b23',
+            roughness: 0.56,
+            metalness: 0.38
+          });
+          asyncDisposablesMat.push(chassisPaintMat, chassisGlassMat, chassisTrimMat);
+          instance.paintMaterials?.push(chassisPaintMat);
+
+          chassisScene.traverse((obj) => {
+            const mesh = obj as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            asyncDisposablesGeo.push(mesh.geometry);
+            const origMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const m of origMats) {
+              if (m) asyncDisposablesMat.push(m);
+            }
+
+            const firstOrigMat = origMats[0] as THREE.MeshStandardMaterial | undefined;
+            const matName = firstOrigMat?.name || '';
+            const combinedName = `${mesh.name} ${matName}`;
+
+            if (/shadow/i.test(combinedName)) {
+              mesh.visible = false;
+              return;
+            }
+
+            mesh.receiveShadow = false;
+
+            if (/tail|rear_?light|brake|lights?_?red|lamp_?rear/i.test(combinedName)) {
+              mesh.castShadow = false;
+              mesh.material = tailLightMat;
+            } else if (/head_?light|front_?light|lights?_?front|lamp_?front/i.test(combinedName)) {
+              mesh.castShadow = false;
+              mesh.material = headLightMat;
+            } else if (/glass|windshield|windscreen|window|canopy|cockpit_?glass/i.test(combinedName)) {
+              mesh.castShadow = false;
+              mesh.material = chassisGlassMat;
+            } else if (
+              /trim|grille|grill|carbon|diffuser|exhaust|pipe|intake|interior|seat|dash|underbody|floor|plastic|rubber/i.test(
+                combinedName
+              )
+            ) {
+              mesh.castShadow = false;
+              mesh.material = chassisTrimMat;
+            } else if (/body|paint|livery|shell|hood|bonnet|fender|door|roof|quarter|skirt|wing|spoiler|chassis/i.test(combinedName)) {
+              mesh.castShadow = true;
+              mesh.material = chassisPaintMat;
+            } else if (firstOrigMat && (firstOrigMat.transparent || firstOrigMat.opacity < 0.9)) {
+              mesh.castShadow = false;
+              mesh.material = chassisGlassMat;
+            } else if (
+              firstOrigMat &&
+              firstOrigMat.emissive &&
+              firstOrigMat.emissive.r > 0.5 &&
+              firstOrigMat.emissive.g < 0.25 &&
+              firstOrigMat.emissive.b < 0.25
+            ) {
+              mesh.castShadow = false;
+              mesh.material = tailLightMat;
+            } else if (
+              firstOrigMat &&
+              firstOrigMat.color &&
+              firstOrigMat.color.r < 0.12 &&
+              firstOrigMat.color.g < 0.12 &&
+              firstOrigMat.color.b < 0.12 &&
+              (firstOrigMat.roughness ?? 0.5) > 0.45
+            ) {
+              mesh.castShadow = false;
+              mesh.material = chassisTrimMat;
+            } else {
+              mesh.castShadow = true;
+              mesh.material = chassisPaintMat;
+            }
+          });
+
+          placeholderGroup.visible = false;
+          bodyGroup.add(chassisHolder);
+        }
+
+        if (wheelScene) {
+          wheelScene.traverse((obj) => {
+            const mesh = obj as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            asyncDisposablesGeo.push(mesh.geometry);
+            const origMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const m of origMats) {
+              if (m) asyncDisposablesMat.push(m);
+            }
+            mesh.castShadow = false;
+            mesh.receiveShadow = false;
+          });
+
+          wheelScene.updateMatrixWorld(true);
+          const rawWBox = new THREE.Box3().setFromObject(wheelScene);
+          const rawWSize = rawWBox.getSize(new THREE.Vector3());
+          if (rawWSize.z < rawWSize.x * 0.75 && rawWSize.z < rawWSize.y * 0.75) {
+            wheelScene.rotation.y = Math.PI / 2;
+          } else if (rawWSize.y < rawWSize.x * 0.75 && rawWSize.y < rawWSize.z * 0.75) {
+            wheelScene.rotation.z = Math.PI / 2;
+          }
+          wheelScene.updateMatrixWorld(true);
+          const wBox = new THREE.Box3().setFromObject(wheelScene);
+          const wSize = wBox.getSize(new THREE.Vector3());
+          const wCenter = wBox.getCenter(new THREE.Vector3());
+          const wScale = 0.76 / Math.max(0.05, Math.max(wSize.y, wSize.z));
+
+          const dracoWheelGroup = new THREE.Group();
+          const makeDracoWheel = (x: number, y: number, z: number, isLeft: boolean) => {
+            const steerPivot = new THREE.Group();
+            steerPivot.position.set(x, y, z);
+
+            const spinGroup = new THREE.Group();
+            steerPivot.add(spinGroup);
+
+            const wheelNorm = new THREE.Group();
+            if (!isLeft) {
+              wheelNorm.rotation.y = Math.PI;
+            }
+            spinGroup.add(wheelNorm);
+
+            const clone = wheelScene.clone();
+            clone.scale.setScalar(wScale);
+            clone.position.set(-wCenter.x * wScale, -wCenter.y * wScale, -wCenter.z * wScale);
+            wheelNorm.add(clone);
+
+            dracoWheelGroup.add(steerPivot);
+            return { steerPivot, spinGroup };
+          };
+
+          const wFl = makeDracoWheel(0.86, 0.38, 1.36, true);
+          const wFr = makeDracoWheel(-0.86, 0.38, 1.36, false);
+          const wRl = makeDracoWheel(0.86, 0.38, -1.36, true);
+          const wRr = makeDracoWheel(-0.86, 0.38, -1.36, false);
+
+          instance.modelFrontWheels = [wFl.steerPivot, wFr.steerPivot];
+          instance.modelAllWheels = [wFl.spinGroup, wFr.spinGroup, wRl.spinGroup, wRr.spinGroup];
+          instance.modelWheelSpinDir = 1;
+
+          placeholderWheelGroup.visible = false;
+          root.add(dracoWheelGroup);
         }
       });
-
-      const wFl = carScene.getObjectByName('wheel_fl');
-      const wFr = carScene.getObjectByName('wheel_fr');
-      const wRl = carScene.getObjectByName('wheel_rl');
-      const wRr = carScene.getObjectByName('wheel_rr');
-
-      if (wFl) wFl.rotation.order = 'YXZ';
-      if (wFr) wFr.rotation.order = 'YXZ';
-      if (wFl && wFr) instance.modelFrontWheels = [wFl, wFr];
-      instance.modelAllWheels = [wFl, wFr, wRl, wRr].filter((w): w is THREE.Object3D => Boolean(w));
-
-      placeholderGroup.visible = false;
-      placeholderWheelGroup.visible = false;
-      bodyGroup.add(ferrariHolder);
-    });
+    }
 
     return instance;
+  }
+
+  setCarColor(inst: CarVisualInstance, colorHex: string): void {
+    if (inst.paintMaterials) {
+      for (let i = 0; i < inst.paintMaterials.length; i++) {
+        inst.paintMaterials[i].color.set(colorHex);
+      }
+    }
+    if (inst.sideSkirtMat) {
+      inst.sideSkirtMat.color.set(colorHex);
+      inst.sideSkirtMat.emissive.set(colorHex);
+    }
+    if (inst.underglowMat) {
+      baseUnderglowColors.set(inst.underglowMat, new THREE.Color(colorHex));
+      inst.underglowMat.color.set(colorHex);
+    }
   }
 
   updateVisuals(inst: CarVisualInstance, state: VehicleNetState, dt: number, isBraking: boolean): void {
@@ -1022,8 +1316,9 @@ export class CarFactory {
       }
     }
     if (inst.modelAllWheels) {
+      const spinDelta = wheelDelta * (inst.modelWheelSpinDir ?? -1);
       for (const mw of inst.modelAllWheels) {
-        mw.rotation.x -= wheelDelta;
+        mw.rotation.x += spinDelta;
       }
     }
 

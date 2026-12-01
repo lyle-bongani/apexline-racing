@@ -43,6 +43,7 @@ export function createInitialVehicleState(
     grounded: true,
     drifting: false,
     boosting: false,
+    drafting: false,
     boostPadTimer: 0,
     shieldTimer: 0,
     stunTimer: 0,
@@ -77,7 +78,8 @@ export function stepVehiclePhysics(
   dt: number,
   totalLaps: number,
   elapsedMs: number,
-  speedScale = 1.0
+  speedScale = 1.0,
+  drafting = false
 ): StepPhysicsResult {
   const events: RaceEvent[] = [];
   car.lastInputSeq = input.seq;
@@ -119,12 +121,16 @@ export function stepVehiclePhysics(
   const wantsBoost = input.boost && car.nitro > 4 && car.stunTimer <= 0 && !car.finished;
   const boostPadActive = car.boostPadTimer > 0;
   car.boosting = wantsBoost || boostPadActive;
+  car.drafting = drafting && car.grounded && !car.finished && car.stunTimer <= 0;
 
   if (wantsBoost) {
     car.nitro = Math.max(0, car.nitro - 24 * dt);
   } else {
     const passiveGain = isDrifting ? 22 : 4.5;
     car.nitro = Math.min(100, car.nitro + passiveGain * dt);
+  }
+  if (car.drafting) {
+    car.nitro = Math.min(100, car.nitro + 10 * dt);
   }
 
   // Steering angular rate (predictable flat curve across speed range)
@@ -150,7 +156,8 @@ export function stepVehiclePhysics(
 
   // Engine force & braking
   const stunSpeedCap = car.stunTimer > 0 ? 0.48 : 1.0;
-  const topSpeed = (car.boosting ? BOOST_MAX_SPEED : MAX_SPEED) * stunSpeedCap * speedScale;
+  const draftMul = car.drafting ? 1.08 : 1.0;
+  const topSpeed = (car.boosting ? BOOST_MAX_SPEED : MAX_SPEED) * stunSpeedCap * speedScale * draftMul;
   const effectiveThrottle = brakeInput > 0.25 && !isDrifting ? 0 : autoGas ? Math.max(1, throttleInput) : throttleInput;
 
   if (car.grounded) {

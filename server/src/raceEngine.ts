@@ -254,6 +254,24 @@ export class RaceEngine {
 
         const speedScale = slot.isBot ? computeBotSpeedScale(car, leaderHumanProgress) : 1.0;
 
+        let isDrafting = false;
+        if (!car.finished && car.speed > 34) {
+          const trackLen = race.track.length;
+          const negCosYaw = -Math.cos(car.yaw);
+          const sinYaw = Math.sin(car.yaw);
+          for (const other of race.vehicles.values()) {
+            if (other.slot === car.slot || other.finished) continue;
+            const deltaS = ((other.s - car.s) % trackLen + trackLen) % trackLen;
+            if (deltaS >= 8 && deltaS <= 34) {
+              const latDist = Math.abs((other.x - car.x) * negCosYaw + (other.z - car.z) * sinYaw);
+              if (latDist < 3.4) {
+                isDrafting = true;
+                break;
+              }
+            }
+          }
+        }
+
         const res = stepVehiclePhysics(
           car,
           input,
@@ -261,7 +279,8 @@ export class RaceEngine {
           FIXED_DT,
           room.totalLaps,
           race.elapsedMs,
-          speedScale
+          speedScale,
+          isDrafting
         );
         allEvents.push(...res.events);
       }

@@ -53,6 +53,8 @@ export class GameScene {
   private carVisuals = new Map<number, CarVisualInstance>();
   private showroomCar: CarVisualInstance | null = null;
   private showroomCarState: VehicleNetState | null = null;
+  private showroomColorOverride: string | null = null;
+  private lastColorPickAt = 0;
 
   private phase: RacePhase = 'lobby';
   private localSlot = 0;
@@ -200,15 +202,25 @@ export class GameScene {
     this.perf.updateSessionMeta(preset, Math.max(1, this.carVisuals.size));
   }
 
+  setShowroomColor(colorHex: string): void {
+    this.showroomColorOverride = colorHex;
+    this.lastColorPickAt = performance.now();
+    if (this.showroomCar) {
+      this.carFactory.setCarColor(this.showroomCar, colorHex);
+    }
+  }
+
   private ensureShowroomCar(): void {
     if (this.phase !== 'lobby' || this.showroomCar) return;
 
-    const color =
+    const mySlot = this.lobbySlotsRef.find((s) => s.slot === this.localSlot);
+    const defaultTrackColor =
       this.currentTrackId === 'neon-gridway'
         ? '#FF3B9A'
         : this.currentTrackId === 'apex-switchback'
           ? '#2EE8FF'
           : '#FFB347';
+    const color = this.showroomColorOverride ?? mySlot?.color ?? defaultTrackColor;
 
     const sp = sampleTrackAtS(this.trackData, this.trackData.length - 14);
     const state = createInitialVehicleState(0, this.trackData);
@@ -245,6 +257,17 @@ export class GameScene {
     this.lobbySlotsRef = lobby.slots;
     const mySlot = lobby.slots.find((s) => s.slot === localSlot);
     this.phonePaired = Boolean(mySlot?.hasController);
+    if (
+      mySlot?.color &&
+      (this.showroomColorOverride === null || performance.now() - this.lastColorPickAt > 600)
+    ) {
+      if (this.showroomColorOverride !== mySlot.color) {
+        this.showroomColorOverride = mySlot.color;
+        if (this.showroomCar) {
+          this.carFactory.setCarColor(this.showroomCar, mySlot.color);
+        }
+      }
+    }
 
     if (lobby.trackId !== this.currentTrackId) {
       this.loadTrack(lobby.trackId);
@@ -282,10 +305,14 @@ export class GameScene {
     for (const v of vehicles) {
       if (!this.carVisuals.has(v.slot)) {
         const slotInfo = this.lobbySlotsRef.find((s) => s.slot === v.slot);
+        const carColor =
+          v.slot === this.localSlot
+            ? (this.showroomColorOverride ?? slotInfo?.color ?? '#E5A93C')
+            : (slotInfo?.color ?? '#E5A93C');
         const inst = this.carFactory.createCar(
           v.slot,
           slotInfo?.name ?? `P${v.slot + 1}`,
-          slotInfo?.color ?? '#E5A93C'
+          carColor
         );
         this.rendererMgr.scene.add(inst.root);
         this.carVisuals.set(v.slot, inst);
@@ -414,9 +441,12 @@ export class GameScene {
               this.trackData,
               FIXED_DT,
               this.totalLaps,
-              elapsedMs
+              elapsedMs,
+              1.0,
+              v.drafting ?? false
             );
           }
+          reconciled.drafting = v.drafting ?? false;
 
           const dx = prevX - reconciled.x;
           const dy = prevY - reconciled.y;
@@ -606,7 +636,9 @@ export class GameScene {
           this.trackData,
           FIXED_DT,
           this.totalLaps,
-          this.elapsedMs
+          this.elapsedMs,
+          1.0,
+          this.localCar?.drafting ?? false
         );
         this.pendingInputs.push({ seq: stepIn.seq, input: stepIn });
         if (this.pendingInputs.length > 60) {
@@ -649,6 +681,9 @@ export class GameScene {
         scratch.x += this.visualErrX;
         scratch.y += this.visualErrY;
         scratch.z += this.visualErrZ;
+        if (this.localCar) {
+          scratch.drafting = this.localCar.drafting;
+        }
         drawState = scratch;
       } else {
         drawState = this.sampleInterpolatedCar(slot, targetServerMs);
