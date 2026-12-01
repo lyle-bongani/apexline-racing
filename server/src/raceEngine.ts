@@ -9,6 +9,7 @@ import {
   resolveCarCollisions,
   sampleTrackAtS,
   stepVehiclePhysics,
+  type ControlInput,
   type PowerUpNodeState,
   type PowerUpType,
   type ProjectileState,
@@ -144,6 +145,7 @@ export class RaceEngine {
         }
         room.phase = 'racing';
         race.countdownSeconds = 0;
+        for (const s of room.slots) s.inputQueue = [];
         emitCountdown();
         this.broadcastLobby(room);
         race.lastStepTime = performance.now();
@@ -240,9 +242,22 @@ export class RaceEngine {
         const car = race.vehicles.get(slot.slot);
         if (!car) continue;
 
-        const input = slot.isBot
-          ? computeBotInput(car, race.track, race.tick, leaderHumanProgress, race.elapsedMs)
-          : slot.latestInput;
+        let input: ControlInput;
+        if (slot.isBot) {
+          input = computeBotInput(car, race.track, race.tick, leaderHumanProgress, race.elapsedMs);
+        } else {
+          // Consume exactly one queued client tick-input per server tick so the server
+          // replays the same input stream the desktop predicted with. If the queue runs dry
+          // (network jitter), keep repeating the last input.
+          const queued = slot.inputQueue && slot.inputQueue.length > 0 ? slot.inputQueue.shift() : undefined;
+          if (queued) {
+            slot.latestInput = {
+              ...queued,
+              usePowerUp: queued.usePowerUp || slot.latestInput.usePowerUp
+            };
+          }
+          input = slot.latestInput;
+        }
 
         // Power-up activation
         if (input.usePowerUp && car.heldPowerUp && !car.finished && car.stunTimer <= 0) {
@@ -577,7 +592,8 @@ export class RaceEngine {
           heldPowerUp: car.heldPowerUp,
           shieldActive: car.shieldTimer > 0,
           stunned: car.stunTimer > 0,
-          finished: car.finished
+          finished: car.finished,
+          drafting: Boolean(car.drafting)
         }
       });
     }

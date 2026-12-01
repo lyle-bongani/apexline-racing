@@ -19,6 +19,7 @@ export class TrackBuilder {
   private materials: THREE.Material[] = [];
   private textures: THREE.Texture[] = [];
   private asyncDisposables: Array<() => void> = [];
+  private startLightMats: THREE.MeshStandardMaterial[] = [];
   private disposed = false;
 
   constructor(
@@ -1121,17 +1122,9 @@ export class TrackBuilder {
     gantryGroup.add(backBanner);
 
     // 5 Glowing Motorsport Start-Light Pods hanging along bottom of crossbar
+    this.startLightMats = [];
     const podHousingGeo = this.trackGeo(new THREE.BoxGeometry(0.62, 0.52, 0.84));
     const podBulbGeo = this.trackGeo(new THREE.SphereGeometry(0.21, 12, 10));
-    const bulbMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#FF2A4B',
-        emissive: '#FF2A4B',
-        emissiveIntensity: 2.2,
-        roughness: 0.2,
-        toneMapped: false
-      })
-    );
 
     for (const podX of [-3.4, -1.7, 0, 1.7, 3.4]) {
       const housing = new THREE.Mesh(podHousingGeo, pillarMat);
@@ -1139,14 +1132,49 @@ export class TrackBuilder {
       housing.castShadow = false;
       gantryGroup.add(housing);
 
-      const bulb = new THREE.Mesh(podBulbGeo, bulbMat);
+      const podMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#FF2A4B',
+          emissive: '#FF2A4B',
+          emissiveIntensity: 0.35,
+          roughness: 0.2,
+          toneMapped: false
+        })
+      );
+      this.startLightMats.push(podMat);
+
+      const bulb = new THREE.Mesh(podBulbGeo, podMat);
       bulb.position.set(podX, 6.96, 0);
       bulb.scale.set(1, 1, 2.2);
       bulb.castShadow = false;
       gantryGroup.add(bulb);
     }
 
+    this.setStartLights('idle');
     this.group.add(gantryGroup);
+  }
+
+  setStartLights(mode: 'idle' | 3 | 2 | 1 | 0): void {
+    for (let i = 0; i < this.startLightMats.length; i++) {
+      const mat = this.startLightMats[i];
+      if (mode === 0) {
+        mat.color.set('#34D399');
+        mat.emissive.set('#34D399');
+        mat.emissiveIntensity = 3.4;
+      } else {
+        mat.color.set('#FF2A4B');
+        mat.emissive.set('#FF2A4B');
+        if (mode === 'idle') {
+          mat.emissiveIntensity = 0.35;
+        } else if (mode === 3) {
+          mat.emissiveIntensity = i < 2 ? 3.0 : 0.18;
+        } else if (mode === 2) {
+          mat.emissiveIntensity = i < 4 ? 3.0 : 0.18;
+        } else {
+          mat.emissiveIntensity = 3.2;
+        }
+      }
+    }
   }
 
   private buildStartingGridBoxes(): void {

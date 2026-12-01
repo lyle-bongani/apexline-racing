@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { ClientToServerMessage, ServerToClientMessage } from '@apexline/shared';
+import type { ClientToServerMessage, ControlInput, ServerToClientMessage } from '@apexline/shared';
 import { RaceEngine } from './raceEngine.js';
 import { RoomManager } from './roomManager.js';
 
@@ -45,18 +45,45 @@ function isOriginAllowed(origin: string | undefined): boolean {
 }
 
 function getLanIpAddress(): string | null {
+  // Skip virtual adapters (Hyper-V, WSL, Docker, VPNs, VMs) and link-local addresses so the
+  // QR code points phones at the real Wi-Fi/Ethernet IP instead of an unreachable one.
+  const VIRTUAL = /vethernet|wsl|hyper-v|virtualbox|vmware|vbox|docker|bluetooth|loopback|tailscale|zerotier|hamachi|vpn|tap|tun/i;
   const nets = os.networkInterfaces();
+  let best: { address: string; score: number } | null = null;
   for (const name of Object.keys(nets)) {
     const list = nets[name];
     if (!list) continue;
     for (const iface of list) {
-      if (iface.family === 'IPv4' && !iface.internal) {
-        return iface.address;
-      }
+      if (iface.family !== 'IPv4' || iface.internal) continue;
+      if (iface.address.startsWith('169.254.')) continue;
+      let score = 1;
+      if (!VIRTUAL.test(name)) score += 4;
+      if (/wi-?fi|wlan|wireless|^en|^eth|ethernet/i.test(name)) score += 2;
+      if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(iface.address)) score += 1;
+      if (!best || score > best.score) best = { address: iface.address, score };
     }
   }
-  return null;
+  return best?.address ?? null;
 }
+
+function sanitizeInput(raw: unknown, fallbackPowerUp: boolean): ControlInput | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const i = raw as Partial<ControlInput>;
+  const num = (v: unknown, lo: number, hi: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0;
+  return {
+    seq: typeof i.seq === 'number' && Number.isFinite(i.seq) ? i.seq : 0,
+    steer: num(i.steer, -1, 1),
+    throttle: num(i.throttle, 0, 1),
+    brake: num(i.brake, 0, 1),
+    boost: Boolean(i.boost),
+    usePowerUp: Boolean(i.usePowerUp) || fallbackPowerUp,
+    autoGas: i.autoGas ?? true,
+    timestamp: typeof i.timestamp === 'number' ? i.timestamp : Date.now()
+  };
+}
+
+const MAX_INPUT_QUEUE = 6;
 
 const app = express();
 app.set('trust proxy', true);
@@ -179,7 +206,25 @@ wss.on('connection', (ws: AliveWebSocket) => {
       sendError(ws, 'BAD_JSON', 'Invalid JSON payload');
       return;
     }
+    if (!parsed || typeof parsed !== 'object') return;
 
+    try {
+      handleMessage(ws, parsed);
+    } catch (err) {
+      // Never let one bad message crash the server for every room
+      console.error('[APEXLINE] message handler error:', err);
+    }
+  });
+
+  ws.on('close', () => {
+    const room = roomManager.handleDisconnect(ws);
+    if (room) {
+      raceEngine.broadcastLobby(room);
+    }
+  });
+});
+
+function handleMessage(ws: AliveWebSocket, parsed: ClientToServerMessage): void {
     switch (parsed.type) {
       case 'ping': {
         raceEngine.sendToSocket(ws, {
@@ -359,27 +404,38 @@ wss.on('connection', (ws: AliveWebSocket) => {
         if (!slot) return;
 
         // Protect paired phone controller from idle desktop keyboard overwrites
+        const input = sanitizeInput(parsed.input, slot.latestInput.usePowerUp);
+        if (!input) break;
+
         const controllerOpen =
           slot.controllerWs !== null && slot.controllerWs.readyState === WebSocket.OPEN;
         const isDesktopIdle =
-          parsed.input.steer === 0 &&
-          parsed.input.brake === 0 &&
-          !parsed.input.boost &&
-          !parsed.input.usePowerUp;
+          input.steer === 0 && input.brake === 0 && !input.boost && !input.usePowerUp;
         if (meta.role === 'desktop' && controllerOpen && isDesktopIdle) {
           break;
         }
 
-        slot.latestInput = {
-          seq: parsed.input.seq,
-          steer: Math.max(-1, Math.min(1, parsed.input.steer)),
-          throttle: Math.max(0, Math.min(1, parsed.input.throttle)),
-          brake: Math.max(0, Math.min(1, parsed.input.brake)),
-          boost: Boolean(parsed.input.boost),
-          usePowerUp: Boolean(parsed.input.usePowerUp) || slot.latestInput.usePowerUp,
-          autoGas: parsed.input.autoGas ?? true,
-          timestamp: parsed.input.timestamp
-        };
+        // Predicting desktop clients send one input per physics tick; queue them so the
+        // server steps exactly the same inputs the client predicted with (no rubber-banding).
+        if (meta.role === 'desktop' && Array.isArray(parsed.inputs) && parsed.inputs.length > 0) {
+          let queue = (slot.inputQueue ??= []);
+          let lastQueuedSeq = queue.length > 0 ? queue[queue.length - 1].seq : slot.latestInput.seq;
+          if (input.seq < lastQueuedSeq) {
+            // Client reloaded and its sequence counter restarted
+            queue = slot.inputQueue = [];
+            lastQueuedSeq = -Infinity;
+          }
+          for (const rawIn of parsed.inputs.slice(-MAX_INPUT_QUEUE * 2)) {
+            const qi = sanitizeInput(rawIn, false);
+            if (qi && qi.seq > lastQueuedSeq) queue.push(qi);
+          }
+          // Bound latency: if the queue backs up (tab stall, network burst), drop the oldest
+          while (queue.length > MAX_INPUT_QUEUE) queue.shift();
+        } else {
+          slot.inputQueue = [];
+        }
+
+        slot.latestInput = input;
         if (meta.role === 'controller' && slot.desktopWs) {
           raceEngine.sendToSocket(slot.desktopWs, {
             type: 'input_echo',
@@ -390,15 +446,7 @@ wss.on('connection', (ws: AliveWebSocket) => {
         break;
       }
     }
-  });
-
-  ws.on('close', () => {
-    const room = roomManager.handleDisconnect(ws);
-    if (room) {
-      raceEngine.broadcastLobby(room);
-    }
-  });
-});
+}
 
 // 15s keepalive heartbeat (prevents Cloudflare Tunnel idle WS closes)
 const heartbeatTimer = setInterval(() => {

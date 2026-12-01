@@ -16,6 +16,8 @@ let pairedRoom: string | null = null;
 let pairedSlot = 0;
 let pairedColor = '#E5A93C';
 let lastHeldPowerUp: PowerUpType | null = null;
+let isDrafting = false;
+let lastVisual: TouchInputVisualState | null = null;
 let inputMgr: TouchInputManager | null = null;
 let swipeCanvas: SwipeCanvas | null = null;
 let inputLoopId: number | null = null;
@@ -25,6 +27,7 @@ interface CockpitRefs {
   leftZone: HTMLDivElement;
   rightZone: HTMLDivElement;
   badge: HTMLDivElement;
+  slotDot: HTMLSpanElement;
   hintAutoGas: HTMLSpanElement;
   lap: HTMLSpanElement;
   speed: HTMLSpanElement;
@@ -108,6 +111,8 @@ function cleanupCockpit(): void {
   swipeCanvas?.dispose();
   swipeCanvas = null;
   cockpitRefs = null;
+  isDrafting = false;
+  lastVisual = null;
 }
 
 function renderCockpit(): void {
@@ -123,7 +128,7 @@ function renderCockpit(): void {
             <span id="ctrl-ping" class="tabular">${net.pingMs} ms</span>
           </div>
           <div class="slot-chip">
-            <span class="slot-dot" style="background:${pairedColor};"></span>
+            <span id="ctrl-slot-dot" class="slot-dot" style="background:${pairedColor};"></span>
             <span>P${pairedSlot + 1} | ${pairedRoom}</span>
           </div>
         </div>
@@ -186,6 +191,7 @@ function renderCockpit(): void {
     leftZone: document.getElementById('zone-left') as HTMLDivElement,
     rightZone: document.getElementById('zone-right') as HTMLDivElement,
     badge: document.getElementById('gesture-badge') as HTMLDivElement,
+    slotDot: document.getElementById('ctrl-slot-dot') as HTMLSpanElement,
     hintAutoGas: document.getElementById('hint-autogas') as HTMLSpanElement,
     lap: document.getElementById('ctrl-lap') as HTMLSpanElement,
     speed: document.getElementById('ctrl-speed') as HTMLSpanElement,
@@ -255,6 +261,7 @@ function renderCockpit(): void {
 
 function updateCockpitVisuals(v: TouchInputVisualState): void {
   if (!cockpitRefs) return;
+  lastVisual = v;
   const { cockpit, leftZone, rightZone, badge, hintAutoGas } = cockpitRefs;
 
   cockpit.classList.toggle('status-boost', v.boosting);
@@ -275,6 +282,9 @@ function updateCockpitVisuals(v: TouchInputVisualState): void {
   } else if (v.braking) {
     badge.className = 'gesture-badge brake';
     badge.textContent = 'BRAKE / DRIFT';
+  } else if (isDrafting) {
+    badge.className = 'gesture-badge draft';
+    badge.textContent = 'SLIPSTREAM +NITRO';
   } else {
     badge.className = 'gesture-badge';
     badge.textContent = '';
@@ -285,6 +295,8 @@ function applyTelemetry(t: ControllerTelemetry): void {
   if (!cockpitRefs) return;
   const {
     cockpit,
+    badge,
+    slotDot,
     lap,
     speed,
     nitroMini,
@@ -295,6 +307,26 @@ function applyTelemetry(t: ControllerTelemetry): void {
     countdownSub,
     countdownValue
   } = cockpitRefs;
+
+  if (t.color && t.color !== pairedColor) {
+    pairedColor = t.color;
+    slotDot.style.background = t.color;
+  }
+
+  const nextDraft = Boolean(t.drafting);
+  cockpit.classList.toggle('status-draft', nextDraft);
+  if (nextDraft !== isDrafting) {
+    isDrafting = nextDraft;
+    if (!lastVisual || (!lastVisual.boosting && !lastVisual.braking)) {
+      if (isDrafting) {
+        badge.className = 'gesture-badge draft';
+        badge.textContent = 'SLIPSTREAM +NITRO';
+      } else {
+        badge.className = 'gesture-badge';
+        badge.textContent = '';
+      }
+    }
+  }
 
   cockpit.classList.toggle('status-shield', t.shieldActive);
   cockpit.classList.toggle('status-stunned', t.stunned);

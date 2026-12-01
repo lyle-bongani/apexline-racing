@@ -96,7 +96,9 @@ export class GameScene {
     racing: boolean
   ) => { speedLinesMs: number; audioMs: number } | void;
   public onAutoQualityDrop?: (newPreset: QualityPreset, reason: string) => void;
-  public onSendInput?: (input: ControlInput) => void;
+  public onSendInput?: (input: ControlInput, tickInputs: ControlInput[]) => void;
+  private outboundInputs: ControlInput[] = [];
+  private lastPhoneActive = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.rendererMgr = new RendererManager(canvas);
@@ -278,6 +280,7 @@ export class GameScene {
       this.lowFpsTimer = 0;
       this.clearCars();
       this.ensureShowroomCar();
+      this.trackBuilder?.setStartLights('idle');
     } else if (lobby.phase === 'racing') {
       this.clearShowroomCar();
       this.phase = 'racing';
@@ -337,6 +340,12 @@ export class GameScene {
     this.visualErrX = 0;
     this.visualErrY = 0;
     this.visualErrZ = 0;
+  }
+
+  setCountdownLight(seconds: number): void {
+    this.trackBuilder?.setStartLights(
+      seconds >= 3 ? 3 : seconds === 2 ? 2 : seconds === 1 ? 1 : 0
+    );
   }
 
   onCountdown(vehicles: VehicleNetState[], trackId: TrackId, totalLaps: number): void {
@@ -421,9 +430,15 @@ export class GameScene {
       map.set(v.slot, v);
       if (v.slot === this.localSlot) {
         this.localCar = v;
-        if (!this.predictedCar) {
+        if (!this.predictedCar || this.lastPhoneActive) {
+          // Phone is driving (no local prediction): keep the predicted car parked on the
+          // authoritative state so switching back to keyboard never teleports.
           this.predictedCar = { ...v };
-        } else if (!this.phonePaired) {
+          this.pendingInputs = [];
+          this.visualErrX = 0;
+          this.visualErrY = 0;
+          this.visualErrZ = 0;
+        } else {
           // Sequence-based reconciliation: replay unacknowledged local inputs over server state
           while (this.pendingInputs.length > 0 && this.pendingInputs[0].seq <= v.lastInputSeq) {
             this.pendingInputs.shift();
@@ -616,6 +631,11 @@ export class GameScene {
 
     const { input: kbInput, kbActive } = this.readKeyboardInput();
     const phoneActive = this.phonePaired && !kbActive;
+    if (phoneActive !== this.lastPhoneActive) {
+      this.physicsAccum = 0;
+      this.outboundInputs = [];
+    }
+    this.lastPhoneActive = phoneActive;
     const activeInput =
       phoneActive && this.phoneInput && now - this.phoneInputTimestamp < 2000
         ? this.phoneInput
@@ -624,8 +644,14 @@ export class GameScene {
     // Client-side fixed-timestep prediction only when driving on desktop keyboard
     const physStart = performance.now();
     if (this.phase === 'racing' && !phoneActive && this.predictedCar) {
-      this.physicsAccum += dt;
+      // Advance prediction on real elapsed time (not the 50ms-clamped render dt) so the
+      // client never falls behind the server's real-time simulation when FPS dips.
+      this.physicsAccum = Math.min(this.physicsAccum + rawFrameMs / 1000, FIXED_DT * 15);
       let lastSteppedSeq = kbInput.seq;
+      if (kbInput.usePowerUp && this.physicsAccum < FIXED_DT) {
+        // No physics tick this frame: carry the power-up press into the next one
+        this.keyboardInput.usePowerUp = true;
+      }
       while (this.physicsAccum >= FIXED_DT) {
         this.physicsAccum -= FIXED_DT;
         const stepIn: ControlInput = { ...kbInput, seq: ++this.inputSeq };
@@ -641,14 +667,21 @@ export class GameScene {
           this.localCar?.drafting ?? false
         );
         this.pendingInputs.push({ seq: stepIn.seq, input: stepIn });
-        if (this.pendingInputs.length > 60) {
+        if (this.pendingInputs.length > 120) {
           this.pendingInputs.shift();
         }
+        this.outboundInputs.push(stepIn);
+        if (this.outboundInputs.length > 12) this.outboundInputs.shift();
       }
-      // Transmit latest desktop input at clean 30Hz (or immediately on power-up)
-      if (this.onSendInput && (now - this.lastInputSentAt >= 33 || kbInput.usePowerUp)) {
+      // Transmit every predicted tick-input in 30Hz batches (or immediately on power-up)
+      if (
+        this.onSendInput &&
+        this.outboundInputs.length > 0 &&
+        (now - this.lastInputSentAt >= 33 || kbInput.usePowerUp)
+      ) {
         this.lastInputSentAt = now;
-        this.onSendInput({ ...kbInput, seq: lastSteppedSeq });
+        this.onSendInput({ ...kbInput, seq: lastSteppedSeq }, this.outboundInputs);
+        this.outboundInputs = [];
       }
     }
     const physicsMs = performance.now() - physStart;
@@ -731,6 +764,23 @@ export class GameScene {
             '#B6C0D4',
             0.4,
             1.1
+          );
+        } else if (this.powerUpSystem && drawState.drafting && Math.random() < 0.65) {
+          const fx = Math.sin(drawState.yaw);
+          const fz = Math.cos(drawState.yaw);
+          const rx = -fz;
+          const rz = fx;
+          const side = Math.random() < 0.5 ? -0.96 : 0.96;
+          this.powerUpSystem.spawnParticle(
+            drawState.x + fx * 2.1 + rx * side,
+            drawState.y + 0.55 + Math.random() * 0.35,
+            drawState.z + fz * 2.1 + rz * side,
+            -fx * 24 + (Math.random() - 0.5) * 1.4,
+            0.25 + Math.random() * 0.6,
+            -fz * 24 + (Math.random() - 0.5) * 1.4,
+            '#7CEEFF',
+            0.18 + Math.random() * 0.08,
+            0.85
           );
         }
 

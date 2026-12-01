@@ -153,7 +153,7 @@ export class ChaseCamera {
     this.currentTarget.lerp(_desiredTarget, tgtAlpha);
 
     // Dynamic NFS-style speed FOV expansion (66 deg -> 88 deg on Nitro/Boost)
-    const targetFov = car.boosting ? 88 : 66 + speedRatio * 12;
+    const targetFov = car.boosting ? 88 : 66 + speedRatio * 12 + (car.drafting ? 4 : 0);
     if (Math.abs(camera.fov - targetFov) > 0.03) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, safeDt * 9);
       camera.updateProjectionMatrix();

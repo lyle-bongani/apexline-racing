@@ -9,6 +9,7 @@ import type {
 } from '@apexline/shared';
 import type { PerfMonitor, PerfReport } from '../engine/PerfMonitor.js';
 import { getPowerUpSvg } from './icons.js';
+import { formatLapTime, getTrackRecordMs, saveTrackRecordMs } from './records.js';
 
 export interface RaceHudCallbacks {
   onQualityChange: (q: QualityPreset) => void;
@@ -205,11 +206,15 @@ export class RaceHud {
   private isMuted = false;
 
   private quality: QualityPreset = 'medium';
+  private currentTrackId: TrackId = 'sunset-circuit';
   private totalLaps = 3;
   private totalRacers = 1;
   private localSlot = 0;
   private isHost = false;
   private slots: LobbyState['slots'] = [];
+  private lapStartMs = 0;
+  private bestLapMs: number | null = null;
+  private lastElapsedMs = 0;
   private eventClearTimer: number | null = null;
 
   constructor(private callbacks: RaceHudCallbacks) {
@@ -512,10 +517,14 @@ export class RaceHud {
   }
 
   configureLobby(lobby: LobbyState, localSlot: number): void {
+    this.currentTrackId = lobby.trackId;
     this.totalLaps = lobby.totalLaps;
     this.totalRacers = lobby.slots.length;
     this.slots = lobby.slots;
     this.localSlot = localSlot;
+    this.lapStartMs = 0;
+    this.bestLapMs = null;
+    this.lastElapsedMs = 0;
     this.isHost = lobby.slots.find((s) => s.slot === localSlot)?.isHost ?? false;
     this.slotColors.clear();
     this.slotNames.clear();
@@ -550,6 +559,11 @@ export class RaceHud {
   }
 
   setCountdown(seconds: number): void {
+    if (seconds === 3) {
+      this.lapStartMs = 0;
+      this.bestLapMs = null;
+      this.lastElapsedMs = 0;
+    }
     if (seconds > 0) {
       this.centerEl.innerHTML = `<div class="countdown-text tabular">${seconds}</div>`;
     } else {
@@ -566,10 +580,24 @@ export class RaceHud {
 
   showEvent(ev: RaceEvent, localSlot: number): void {
     let text = '';
+    let isBestLap = false;
     if (ev.slot === localSlot) {
       if (ev.type === 'powerup_pickup' && ev.powerUp) text = `Picked Up ${ev.powerUp.toUpperCase()}`;
-      else if (ev.type === 'lap') text = `Lap ${ev.lap} / ${this.totalLaps}`;
-      else if (ev.type === 'emp_hit') text = 'EMP Stun!';
+      else if (ev.type === 'lap') {
+        const lapMs = Math.max(0, this.lastElapsedMs - this.lapStartMs);
+        this.lapStartMs = this.lastElapsedMs;
+        const prevBest = this.bestLapMs;
+        const lapTimeStr = formatLapTime(lapMs);
+        if (prevBest === null || lapMs < prevBest) {
+          this.bestLapMs = lapMs;
+          isBestLap = true;
+          const deltaStr = prevBest !== null ? ` (-${((prevBest - lapMs) / 1000).toFixed(1)}s)` : '';
+          text = `LAP ${ev.lap}/${this.totalLaps} // ${lapTimeStr}${deltaStr} BEST LAP`;
+        } else {
+          const deltaStr = `(+${((lapMs - prevBest) / 1000).toFixed(1)}s)`;
+          text = `LAP ${ev.lap}/${this.totalLaps} // ${lapTimeStr} ${deltaStr}`;
+        }
+      } else if (ev.type === 'emp_hit') text = 'EMP Stun!';
       else if (ev.type === 'shield_block') text = 'Shield Blocked Impact';
       else if (ev.type === 'ramp_launch') text = 'Airborne!';
     } else if (ev.type === 'shockwave') {
@@ -577,15 +605,34 @@ export class RaceHud {
     }
     if (!text) return;
 
+    this.bannerEl.classList.toggle('is-best', isBestLap);
     this.bannerEl.textContent = text;
     this.bannerEl.style.display = 'block';
     if (this.eventClearTimer) window.clearTimeout(this.eventClearTimer);
     this.eventClearTimer = window.setTimeout(() => {
       this.bannerEl.style.display = 'none';
+      this.bannerEl.classList.remove('is-best');
     }, 1700);
   }
 
   showFinished(standings: VehicleNetState[], perfReport?: PerfReport): void {
+    const myCar = standings.find((c) => c.slot === this.localSlot);
+    const isNewRecord =
+      myCar && myCar.finishTimeMs !== null
+        ? saveTrackRecordMs(this.currentTrackId, myCar.finishTimeMs)
+        : false;
+    const trackPbMs = getTrackRecordMs(this.currentTrackId);
+    const recordsHtml =
+      trackPbMs !== null || this.bestLapMs !== null
+        ? `
+          <div class="podium-records-bar tabular">
+            ${isNewRecord ? '<span class="record-badge">NEW TRACK RECORD</span>' : ''}
+            <span>BEST LAP: <strong>${this.bestLapMs !== null ? formatLapTime(this.bestLapMs) : '--'}</strong></span>
+            <span>TRACK PB: <strong>${trackPbMs !== null ? formatLapTime(trackPbMs) : '--'}</strong></span>
+          </div>
+        `
+        : '';
+
     const rows = standings
       .map((car, i) => {
         const slot = this.slots.find((s) => s.slot === car.slot);
@@ -646,6 +693,7 @@ export class RaceHud {
           <span class="badge host">${this.totalLaps} Laps</span>
         </div>
         <div class="standings-list">${rows}</div>
+        ${recordsHtml}
         ${perfHtml}
         <div style="display:flex;justify-content:flex-end;gap:10px;">
           <button id="podium-lobby-btn" class="btn">${this.isHost ? 'Back to Lobby' : 'Leave View'}</button>
@@ -678,6 +726,7 @@ export class RaceHud {
     allCars: VehicleNetState[],
     elapsedMs = 0
   ): void {
+    this.lastElapsedMs = elapsedMs;
     if (car.rank !== this.lastRank) {
       this.lastRank = car.rank;
       this.rankNumEl.textContent = String(car.rank);

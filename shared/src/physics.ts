@@ -94,9 +94,13 @@ export function stepVehiclePhysics(
   const autoGas = input.autoGas !== false;
 
   // Responsive linear steering ramp: fast crisp turn-in and recentering without non-linear surges
-  const steerRampRate = Math.abs(steerInput) > 0.05 ? 11.5 : 15.0;
+  // Progressive turn-in (~0.4s to full lock on a digital key), quicker self-centering, and
+  // counter-steer snaps faster so corrections still feel responsive.
+  const counterSteer = steerInput * car.steerVisual < 0;
+  const steerRampRate = Math.abs(steerInput) > 0.05 ? (counterSteer ? 9.0 : 5.2) : 8.0;
   car.steerVisual += (steerInput - car.steerVisual) * Math.min(1, dt * steerRampRate);
-  const curvedSteer = car.steerVisual;
+  // Soft response curve: small inputs (phone tilt/touch) are gentle, full lock is unchanged
+  const curvedSteer = car.steerVisual * (0.55 + 0.45 * Math.abs(car.steerVisual));
 
   // Forward & right unit vectors from car yaw (yaw=0 -> +Z, sin(yaw)=X, cos(yaw)=Z)
   const fx = Math.sin(car.yaw);
@@ -135,9 +139,11 @@ export function stepVehiclePhysics(
 
   // Steering angular rate (predictable flat curve across speed range)
   const absSpeed = Math.abs(forwardVel);
-  const speedSteerFactor = Math.min(1, absSpeed / 6) * (1 - Math.min(0.22, absSpeed / 260));
+  // Speed-sensitive steering: full rate in town-speed, ~55% at top speed (stops 200km/h twitching)
+  const speedSteerFactor = Math.min(1, absSpeed / 6) * (1 - Math.min(0.45, absSpeed / 150));
   const reverseSign = forwardVel < -1 ? -1 : 1;
-  const driftTurnMul = isDrifting ? 1.14 : 1.0;
+  // Drifting restores most of the lost rate so hairpins are taken by drifting, arcade-style
+  const driftTurnMul = isDrifting ? 1.45 : 1.0;
   const stunSteerMul = car.stunTimer > 0 ? 0.5 : 1.0;
 
   // Positive steer (right) decreases yaw; negative steer (left) increases yaw

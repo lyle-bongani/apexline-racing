@@ -1114,7 +1114,7 @@ export class CarFactory {
 
           const chassisHolder = new THREE.Group();
           chassisScene.scale.setScalar(scale);
-          chassisScene.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+          chassisScene.position.set(-center.x * scale, -box.min.y * scale + 0.20, -center.z * scale);
           chassisHolder.add(chassisScene);
 
           const chassisPaintMat = new THREE.MeshStandardMaterial({

@@ -7,6 +7,7 @@ import {
 } from '@apexline/shared';
 import type { PerfReport } from '../engine/PerfMonitor.js';
 import { SVG_BOT, SVG_COPY, SVG_DESKTOP, SVG_LOGO, SVG_PHONE } from './icons.js';
+import { formatLapTime, getTrackRecordMs } from './records.js';
 
 interface TrackCardMeta {
   accent: string;
@@ -338,6 +339,7 @@ export class LobbyView {
             const meta = TRACK_META[t.id] ?? DEFAULT_TRACK_META;
             const widthMeters = Math.round(t.width);
             const telemetryText = `${widthMeters}m | ${meta.laneLabel}`;
+            const pbMs = getTrackRecordMs(t.id);
             return `
               <button
                 type="button"
@@ -354,12 +356,15 @@ export class LobbyView {
                 ></div>
                 <div class="track-card-name">${t.name}</div>
                 <div class="track-card-sub">${t.subtitle}</div>
-                <div
-                  class="track-card-telemetry tabular"
-                  style="display:inline-flex;align-items:center;gap:5px;margin-top:8px;padding:3px 7px;border-radius:5px;background:rgba(12,15,22,0.72);border:1px solid ${selected ? meta.accent : 'rgba(255,255,255,0.12)'};color:${selected ? '#F3F6FB' : '#B7C1D4'};font-size:10px;font-weight:700;letter-spacing:0.05em;line-height:1.2;white-space:nowrap;"
-                >
-                  ${SVG_LANE_WIDTH}
-                  <span>${telemetryText}</span>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:nowrap;margin-top:8px;">
+                  <div
+                    class="track-card-telemetry tabular"
+                    style="display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:5px;background:rgba(12,15,22,0.72);border:1px solid ${selected ? meta.accent : 'rgba(255,255,255,0.12)'};color:${selected ? '#F3F6FB' : '#B7C1D4'};font-size:10px;font-weight:700;letter-spacing:0.05em;line-height:1.2;white-space:nowrap;"
+                  >
+                    ${SVG_LANE_WIDTH}
+                    <span>${telemetryText}</span>
+                  </div>
+                  ${pbMs !== null ? `<span class="track-pb-pill tabular">PB ${formatLapTime(pbMs)}</span>` : ''}
                 </div>
               </button>
             `;

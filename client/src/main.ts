@@ -21,7 +21,11 @@ window.addEventListener('keydown', unlockAudio, { once: true });
 
 const gameScene = new GameScene(canvas);
 const socket = new SocketClient();
-sharedAssetLoader.preload(['/models/ferrari.glb']);
+sharedAssetLoader.preload([
+  '/models/ferrari.glb',
+  '/models/chassis-draco.glb',
+  '/models/wheel-draco.glb'
+]);
 
 let currentLobby: LobbyState | null = null;
 let localSlot = 0;
@@ -128,8 +132,8 @@ window.setInterval(() => {
   lobbyView.setTelemetry('connected', socket.pingMs, gameScene.rendererMgr.fps);
 }, 1000);
 
-gameScene.onSendInput = (input) => {
-  socket.send({ type: 'input', input });
+gameScene.onSendInput = (input, tickInputs) => {
+  socket.send({ type: 'input', input, inputs: tickInputs });
 };
 
 gameScene.onLocalTelemetry = (car, usingPhone, elapsedMs) => {
@@ -150,7 +154,7 @@ gameScene.onFrameJuice = (dt, car, racing) => {
     audio.updateDriving(0, false, false, true, false);
     const audioMs = performance.now() - a0;
     const s0 = performance.now();
-    speedLines.update(dt, 0, false, false, false, false, false);
+    speedLines.update(dt, 0, false, false, false, false, false, false);
     const speedLinesMs = performance.now() - s0;
     return { speedLinesMs, audioMs };
   }
@@ -166,7 +170,8 @@ gameScene.onFrameJuice = (dt, car, racing) => {
     car.drifting,
     car.shieldTimer > 0,
     car.stunTimer > 0,
-    racing
+    racing,
+    Boolean(car.drafting)
   );
   const speedLinesMs = performance.now() - s0;
   return { speedLinesMs, audioMs };
@@ -202,6 +207,7 @@ socket.onMessage((msg) => {
       showView('race');
       if (currentLobby) raceHud.configureLobby(currentLobby, localSlot);
       gameScene.onCountdown(msg.vehicles, msg.trackId, msg.totalLaps);
+      gameScene.setCountdownLight(msg.seconds);
       raceHud.setCountdown(msg.seconds);
       audio.playCountdown(msg.seconds);
       if (msg.seconds === 0) gameScene.setRacingPhase();

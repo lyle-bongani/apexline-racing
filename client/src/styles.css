@@ -1350,6 +1350,14 @@ aside.pit-rail,
   color: var(--amber);
 }
 
+.event-banner.is-best {
+  border-color: #34d399;
+  border-left-color: #34d399;
+  border-right-color: var(--cyan);
+  color: #34d399;
+  box-shadow: 0 0 20px rgba(52, 211, 153, 0.25);
+}
+
 .hud-bottom {
   display: flex;
   align-items: flex-end;
@@ -1938,6 +1946,14 @@ aside.pit-rail,
   color: var(--amber);
 }
 
+.event-banner.is-best {
+  border-color: #34d399;
+  border-left-color: #34d399;
+  border-right-color: var(--cyan);
+  color: #34d399;
+  box-shadow: 0 0 20px rgba(52, 211, 153, 0.25);
+}
+
 .perf-sparkline {
   width: 100%;
   height: 48px;
@@ -1987,6 +2003,58 @@ aside.pit-rail,
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.podium-records-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  background: var(--surface-inset);
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  border-left: 3px solid #34d399;
+  clip-path: var(--chamfer-sm);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.podium-records-bar strong {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.record-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  clip-path: var(--chamfer-sm);
+  background: rgba(52, 211, 153, 0.18);
+  border: 1px solid #34d399;
+  color: #34d399;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.08em;
+}
+
+.track-pb-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 /* ==========================================================================

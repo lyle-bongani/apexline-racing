@@ -165,7 +165,8 @@ export class SpeedLinesOverlay {
     drifting: boolean,
     shieldActive: boolean,
     stunned: boolean,
-    racing: boolean
+    racing: boolean,
+    drafting = false
   ): void {
     const ctx = this.ctx;
     if (!ctx || this.disposed) return;
@@ -197,6 +198,7 @@ export class SpeedLinesOverlay {
     const shouldShow =
       speedKmh > 210 ||
       boosting ||
+      drafting ||
       driftActive ||
       this.driftGlow > 0.005 ||
       this.boostFlash > 0.005 ||
@@ -224,17 +226,21 @@ export class SpeedLinesOverlay {
     this.elapsed += safeDt;
 
     // 1. Radial velocity streaks around outer perimeter (center 55% kept clear)
-    if (speedKmh > 205 || boosting) {
+    if (speedKmh > 205 || boosting || drafting) {
       const speedNorm = Math.max(0, Math.min(1, (speedKmh - 205) / 185));
-      const baseIntensity = boosting ? Math.max(0.75, speedNorm) : speedNorm;
+      const baseIntensity = boosting
+        ? Math.max(0.75, speedNorm)
+        : drafting
+          ? Math.max(0.45, speedNorm)
+          : speedNorm;
       const driftBoost = drifting && speedKmh > 205 ? 0.14 : 0;
       const intensity = Math.min(1, baseIntensity + driftBoost);
 
       const cx = w * 0.5;
       const cy = h * 0.5;
       const speedScale = 1.45 + intensity * 2.55;
-      const colorA = boosting ? COLOR_BOOST_A : COLOR_HIGH_SPEED_A;
-      const colorB = boosting ? COLOR_BOOST_B : COLOR_HIGH_SPEED_B;
+      const colorA = boosting ? COLOR_BOOST_A : drafting ? '#7CEEFF' : COLOR_HIGH_SPEED_A;
+      const colorB = boosting ? COLOR_BOOST_B : drafting ? '#2EE8FF' : COLOR_HIGH_SPEED_B;
 
       ctx.lineCap = 'round';
       ctx.lineWidth = boosting ? 2.4 : drifting ? 2.1 : 1.75;

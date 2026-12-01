@@ -160,6 +160,8 @@ export class RendererManager {
       this.frames = 0;
       this.fpsAccum = 0;
     }
+    // Minimised / collapsed window: bloom mip targets hit zero size and WebGL spams errors
+    if (window.innerWidth < 32 || window.innerHeight < 32) return;
     if (this.useBloom) {
       this.composer.render();
     } else {

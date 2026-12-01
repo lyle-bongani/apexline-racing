@@ -30,6 +30,8 @@ export interface InternalSlot {
   controllerDisconnectedAt: number | null;
   controllerPingMs: number;
   latestInput: ControlInput;
+  /** Per-physics-tick inputs from a predicting desktop client, consumed one per server tick. */
+  inputQueue?: ControlInput[];
 }
 
 export interface ClientSessionMeta {

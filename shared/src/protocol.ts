@@ -136,6 +136,7 @@ export interface ControllerTelemetry {
   shieldActive: boolean;
   stunned: boolean;
   finished: boolean;
+  drafting?: boolean;
 }
 
 export type ClientToServerMessage =
@@ -150,7 +151,7 @@ export type ClientToServerMessage =
   | { type: 'remove_bot'; slot?: number }
   | { type: 'start_race' }
   | { type: 'return_to_lobby' }
-  | { type: 'input'; input: ControlInput }
+  | { type: 'input'; input: ControlInput; inputs?: ControlInput[] }
   | { type: 'ping'; t: number };
 
 export type ServerToClientMessage =
