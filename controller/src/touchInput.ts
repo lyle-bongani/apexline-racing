@@ -11,6 +11,14 @@ interface TrackedPointer {
   gesture: 'none' | 'boost' | 'brake';
 }
 
+export type SteerSensitivity = 'low' | 'med' | 'high';
+
+const SENSITIVITY_SCALE: Record<SteerSensitivity, number> = {
+  low: 0.65,
+  med: 1.0,
+  high: 1.35
+};
+
 export interface TouchInputVisualState {
   steerLeft: boolean;
   steerRight: boolean;
@@ -25,6 +33,7 @@ export class TouchInputManager {
   private boostPulseUntil = 0;
   private pendingPowerUp = false;
   public autoGas = true;
+  public sensitivity: SteerSensitivity = 'med';
 
   private lastStateKey = '';
 
@@ -34,6 +43,14 @@ export class TouchInputManager {
     private surfaceEl: HTMLElement,
     private swipeCanvas: SwipeCanvas
   ) {
+    try {
+      const saved = localStorage.getItem('apex_steer_sens');
+      if (saved === 'low' || saved === 'med' || saved === 'high') {
+        this.sensitivity = saved;
+      }
+    } catch {
+      // ignore storage restrictions
+    }
     this.surfaceEl.addEventListener('pointerdown', this.onPointerDown);
     this.surfaceEl.addEventListener('pointermove', this.onPointerMove);
     this.surfaceEl.addEventListener('pointerup', this.onPointerUp);
@@ -55,6 +72,19 @@ export class TouchInputManager {
     this.autoGas = !this.autoGas;
     this.emitNow(true);
     return this.autoGas;
+  }
+
+  cycleSensitivity(): SteerSensitivity {
+    const order: SteerSensitivity[] = ['low', 'med', 'high'];
+    const idx = order.indexOf(this.sensitivity);
+    this.sensitivity = order[(idx + 1) % order.length];
+    try {
+      localStorage.setItem('apex_steer_sens', this.sensitivity);
+    } catch {
+      // ignore storage restrictions
+    }
+    this.emitNow(true);
+    return this.sensitivity;
   }
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -142,7 +172,8 @@ export class TouchInputManager {
     }
 
     const boostActive = heldBoost || performance.now() < this.boostPulseUntil;
-    const steer = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
+    const rawSteer = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
+    const steer = Math.max(-1, Math.min(1, rawSteer * SENSITIVITY_SCALE[this.sensitivity]));
     const brake = heldBrake ? 1 : 0;
     // NFS: No Limits style — keep throttle energized with autoGas (even when initiating drift!)
     const throttle = this.autoGas || boostActive ? 1 : brake > 0 ? 0 : 0;

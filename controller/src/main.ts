@@ -115,6 +115,7 @@ function renderCockpit(): void {
         </div>
 
         <div class="bar-group">
+          <button id="btn-sens" class="btn btn-xs" data-no-steer="true">Steer: MED</button>
           <button id="btn-autogas" class="btn btn-xs" data-no-steer="true">Auto-Gas: ON</button>
           <button id="btn-fullscreen" class="btn btn-xs" data-no-steer="true">${SVG_FULLSCREEN} Lock</button>
         </div>
@@ -172,6 +173,14 @@ function renderCockpit(): void {
     e.preventDefault();
     inputMgr?.triggerPowerUp();
   });
+
+  const sensBtn = document.getElementById('btn-sens') as HTMLButtonElement;
+  sensBtn.textContent = `Steer: ${inputMgr.sensitivity.toUpperCase()}`;
+  sensBtn.onclick = () => {
+    if (!inputMgr) return;
+    const next = inputMgr.cycleSensitivity();
+    sensBtn.textContent = `Steer: ${next.toUpperCase()}`;
+  };
 
   const autoGasBtn = document.getElementById('btn-autogas') as HTMLButtonElement;
   autoGasBtn.onclick = () => {

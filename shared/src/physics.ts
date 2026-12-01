@@ -90,7 +90,11 @@ export function stepVehiclePhysics(
   const brakeInput = Math.max(0, Math.min(1, input.brake));
   const autoGas = input.autoGas !== false;
 
-  car.steerVisual += (steerInput - car.steerVisual) * Math.min(1, dt * 16);
+  // Asymmetric progressive steering ramp: smooth micro-tap turn-in, snappy recentering
+  const steerRampRate = Math.abs(steerInput) > 0.05 ? 6.5 : 11.0;
+  car.steerVisual += (steerInput - car.steerVisual) * Math.min(1, dt * steerRampRate);
+  const curvedSteer =
+    Math.sign(car.steerVisual) * Math.pow(Math.abs(car.steerVisual), 1.35);
 
   // Forward & right unit vectors from car yaw (yaw=0 -> +Z, sin(yaw)=X, cos(yaw)=Z)
   const fx = Math.sin(car.yaw);
@@ -117,19 +121,19 @@ export function stepVehiclePhysics(
     car.nitro = Math.min(100, car.nitro + passiveGain * dt);
   }
 
-  // Steering angular rate (crisp response across speeds)
+  // Steering angular rate (stable at high speeds with progressive curve)
   const absSpeed = Math.abs(forwardVel);
-  const speedSteerFactor = Math.min(1, absSpeed / 6) * (1 - Math.min(0.24, absSpeed / 160));
+  const speedSteerFactor = Math.min(1, absSpeed / 8) * (1 - Math.min(0.42, absSpeed / 145));
   const reverseSign = forwardVel < -1 ? -1 : 1;
-  const driftTurnMul = isDrifting ? 1.45 : 1.0;
+  const driftTurnMul = isDrifting ? 1.32 : 1.0;
   const stunSteerMul = car.stunTimer > 0 ? 0.5 : 1.0;
 
   // Positive steer (right) decreases yaw; negative steer (left) increases yaw
   if (car.grounded) {
-    const turnRate = 3.0 * speedSteerFactor * driftTurnMul * stunSteerMul * reverseSign;
-    car.yaw = normalizeAngle(car.yaw - steerInput * turnRate * dt);
+    const turnRate = 1.65 * speedSteerFactor * driftTurnMul * stunSteerMul * reverseSign;
+    car.yaw = normalizeAngle(car.yaw - curvedSteer * turnRate * dt);
   } else {
-    car.yaw = normalizeAngle(car.yaw - steerInput * 0.75 * dt);
+    car.yaw = normalizeAngle(car.yaw - curvedSteer * 0.45 * dt);
   }
 
   // Recompute basis after yaw update
@@ -199,10 +203,10 @@ export function stepVehiclePhysics(
   car.trackIndex = nearest.index;
 
   // NFS: No Limits subtle lane/corner assist when player isn't actively steering
-  if (car.grounded && Math.abs(steerInput) < 0.08 && forwardVel > 12) {
+  if (car.grounded && Math.abs(steerInput) < 0.05 && forwardVel > 12) {
     const trackYaw = Math.atan2(nearest.tangentX, nearest.tangentZ);
     const yawErr = normalizeAngle(trackYaw - car.yaw);
-    const assistRate = Math.max(-0.9, Math.min(0.9, yawErr * 1.45));
+    const assistRate = Math.max(-1.05, Math.min(1.05, yawErr * 1.6));
     car.yaw = normalizeAngle(car.yaw + assistRate * dt);
   }
 
@@ -380,7 +384,7 @@ export function computeBotInput(
   const yawErr = normalizeAngle(desiredYaw - car.yaw);
 
   // Positive steer turns right (decreases yaw), negative steer turns left (increases yaw)
-  const steer = Math.max(-1, Math.min(1, -yawErr * 2.2));
+  const steer = Math.max(-1, Math.min(1, -yawErr * 2.6));
   const sharpTurn = Math.abs(yawErr) > 0.55;
 
   return {
