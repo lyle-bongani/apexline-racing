@@ -176,7 +176,7 @@ export class TouchInputManager {
     const steer = Math.max(-1, Math.min(1, rawSteer * SENSITIVITY_SCALE[this.sensitivity]));
     const brake = heldBrake ? 1 : 0;
     // NFS: No Limits style — keep throttle energized with autoGas (even when initiating drift!)
-    const throttle = this.autoGas || boostActive ? 1 : brake > 0 ? 0 : 0;
+    const throttle = this.autoGas || boostActive ? 1 : 0;
 
     const usePowerUp = this.pendingPowerUp;
     this.pendingPowerUp = false;
@@ -213,6 +213,8 @@ export class TouchInputManager {
   }
 
   dispose(): void {
+    this.pointers.clear();
+    this.boostPulseUntil = 0;
     this.surfaceEl.removeEventListener('pointerdown', this.onPointerDown);
     this.surfaceEl.removeEventListener('pointermove', this.onPointerMove);
     this.surfaceEl.removeEventListener('pointerup', this.onPointerUp);

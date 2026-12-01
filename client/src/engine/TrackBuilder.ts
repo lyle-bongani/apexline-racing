@@ -15,11 +15,15 @@ export class TrackBuilder {
     private track: TrackGeometryData,
     quality: QualityPreset
   ) {
+    this.buildSkyDome();
     this.buildEnvironment();
     this.buildRoadAndCurbs();
     this.buildStartGantry();
+    this.buildStartingGridBoxes();
     this.buildRamps();
     this.buildBoostPads();
+    this.buildInstancedArches(quality);
+    this.buildCheckpointBeacons();
     this.buildInstancedScenery(quality);
   }
 
@@ -40,33 +44,67 @@ export class TrackBuilder {
 
   private createAsphaltTexture(): THREE.CanvasTexture {
     const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
+    canvas.width = 512;
+    canvas.height = 512;
     const ctx = canvas.getContext('2d')!;
 
     ctx.fillStyle = this.track.theme.roadHex;
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillRect(0, 0, 512, 512);
 
-    // Subtle aggregate grain
-    for (let i = 0; i < 1800; i++) {
-      const x = Math.random() * 256;
-      const y = Math.random() * 256;
-      const alpha = Math.random() * 0.08;
-      ctx.fillStyle = `rgba(232,233,244,${alpha.toFixed(3)})`;
+    // Subtle longitudinal tire-wear / road sheen bands in the racing lanes
+    const leftLaneGrad = ctx.createLinearGradient(72, 0, 196, 0);
+    leftLaneGrad.addColorStop(0, 'rgba(255,255,255,0)');
+    leftLaneGrad.addColorStop(0.5, 'rgba(232,238,255,0.045)');
+    leftLaneGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = leftLaneGrad;
+    ctx.fillRect(72, 0, 124, 512);
+
+    const rightLaneGrad = ctx.createLinearGradient(316, 0, 440, 0);
+    rightLaneGrad.addColorStop(0, 'rgba(255,255,255,0)');
+    rightLaneGrad.addColorStop(0.5, 'rgba(232,238,255,0.045)');
+    rightLaneGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = rightLaneGrad;
+    ctx.fillRect(316, 0, 124, 512);
+
+    // Fine multi-tone aggregate speckle (deterministic pseudo-random for crisp consistency)
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 4200; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const light = rand() > 0.42;
+      const alpha = 0.02 + rand() * 0.065;
+      ctx.fillStyle = light
+        ? `rgba(232,236,248,${alpha.toFixed(3)})`
+        : `rgba(8,10,14,${(alpha * 1.35).toFixed(3)})`;
       ctx.fillRect(x, y, 2, 2);
     }
 
-    // Crisp shoulder edge lines
-    ctx.fillStyle = 'rgba(232,233,244,0.45)';
-    ctx.fillRect(10, 0, 5, 256);
-    ctx.fillRect(241, 0, 5, 256);
+    // Crisp outer shoulder lines + subtle inner edge pinstripe
+    ctx.fillStyle = 'rgba(238, 241, 250, 0.72)';
+    ctx.fillRect(14, 0, 8, 512);
+    ctx.fillRect(490, 0, 8, 512);
 
-    // Center dashed lane line
+    ctx.fillStyle = 'rgba(238, 241, 250, 0.22)';
+    ctx.fillRect(28, 0, 3, 512);
+    ctx.fillRect(481, 0, 3, 512);
+
+    // Center dashed racing divider
     ctx.fillStyle = this.track.theme.accentHex;
-    ctx.globalAlpha = 0.72;
-    ctx.fillRect(125, 20, 6, 92);
-    ctx.fillRect(125, 148, 6, 92);
+    ctx.globalAlpha = 0.82;
+    ctx.fillRect(252, 24, 8, 196);
+    ctx.fillRect(252, 280, 8, 196);
+
+    // Subtle quarter-lane speed ticks for peripheral velocity cue
+    ctx.fillStyle = 'rgba(232, 236, 248, 0.22)';
     ctx.globalAlpha = 1;
+    for (let y = 32; y < 512; y += 128) {
+      ctx.fillRect(132, y, 4, 48);
+      ctx.fillRect(376, y, 4, 48);
+    }
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -117,6 +155,217 @@ export class TrackBuilder {
     return this.trackTex(tex);
   }
 
+  private createGridBoxTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 128, 256);
+
+    // Subtle dark tarmac pad inside box
+    ctx.fillStyle = 'rgba(12, 15, 22, 0.25)';
+    ctx.fillRect(10, 14, 108, 232);
+
+    // Crisp front U-shaped GT starting grid bracket (top edge = +Z forward)
+    ctx.strokeStyle = 'rgba(238, 241, 250, 0.85)';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'square';
+    ctx.beginPath();
+    ctx.moveTo(14, 198);
+    ctx.lineTo(14, 18);
+    ctx.lineTo(114, 18);
+    ctx.lineTo(114, 198);
+    ctx.stroke();
+
+    // Accent threshold bar at front nose line
+    ctx.fillStyle = this.track.theme.accentHex;
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(24, 28, 80, 6);
+    ctx.globalAlpha = 1;
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return this.trackTex(tex);
+  }
+
+  private createSunDiscTexture(coreHex: string, rimHex: string): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 128, 128);
+
+    const grad = ctx.createRadialGradient(64, 64, 12, 64, 64, 58);
+    grad.addColorStop(0, coreHex);
+    grad.addColorStop(0.55, coreHex);
+    grad.addColorStop(0.74, rimHex);
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(64, 64, 58, 0, Math.PI * 2);
+    ctx.fill();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return this.trackTex(tex);
+  }
+
+  private createSunHaloTexture(glowRgb: string): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 128, 128);
+
+    const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 64);
+    grad.addColorStop(0, `rgba(${glowRgb}, 0.72)`);
+    grad.addColorStop(0.35, `rgba(${glowRgb}, 0.32)`);
+    grad.addColorStop(0.7, `rgba(${glowRgb}, 0.08)`);
+    grad.addColorStop(1, `rgba(${glowRgb}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return this.trackTex(tex);
+  }
+
+  private buildSkyDome(): void {
+    const skyGeo = this.trackGeo(new THREE.SphereGeometry(620, 24, 14));
+    const pos = skyGeo.getAttribute('position');
+    const colors = new Float32Array(pos.count * 3);
+
+    const kind = this.track.theme.sceneryKind;
+    const sunPos = this.track.theme.sunPosition;
+    const sunLen = Math.max(1e-5, Math.hypot(sunPos[0], sunPos[2]));
+    const sunDirX = sunPos[0] / sunLen;
+    const sunDirZ = sunPos[2] / sunLen;
+
+    const cGround = new THREE.Color();
+    const cHorizon = new THREE.Color();
+    const cMid = new THREE.Color();
+    const cZenith = new THREE.Color();
+    const cSunWarm = new THREE.Color();
+    const tmp = new THREE.Color();
+
+    if (kind === 'harbor') {
+      // Amber-to-plum dusk
+      cGround.set('#1a1423');
+      cHorizon.set('#e5864b');
+      cMid.set('#743c60');
+      cZenith.set('#1f1635');
+      cSunWarm.set('#ffb870');
+    } else if (kind === 'canyon') {
+      // Warm-ochre-to-slate alpine
+      cGround.set('#221f1e');
+      cHorizon.set('#d99b5c');
+      cMid.set('#5c748c');
+      cZenith.set('#1d2c3f');
+      cSunWarm.set('#ffcf8c');
+    } else {
+      // Deep indigo-to-horizon-cyan midnight
+      cGround.set('#0c1018');
+      cHorizon.set('#238eb3');
+      cMid.set('#182854');
+      cZenith.set('#0a0f24');
+      cSunWarm.set('#5cd6ff');
+    }
+
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const r = Math.max(1e-5, Math.hypot(vx, vy, vz));
+      const h = vy / r; // -1..1
+
+      if (h < 0) {
+        const t = Math.min(1, -h * 4);
+        tmp.copy(cHorizon).lerp(cGround, t);
+      } else if (h < 0.24) {
+        const t = h / 0.24;
+        tmp.copy(cHorizon).lerp(cMid, Math.pow(t, 0.82));
+      } else {
+        const t = (h - 0.24) / 0.76;
+        tmp.copy(cMid).lerp(cZenith, Math.pow(t, 0.88));
+      }
+
+      // Subtle directional horizon warmth toward the sun/moon azimuth
+      const horizLen = Math.max(1e-5, Math.hypot(vx, vz));
+      const azDot = Math.max(0, (vx / horizLen) * sunDirX + (vz / horizLen) * sunDirZ);
+      const horizonBand = Math.exp(-Math.pow((h - 0.05) * 4.5, 2));
+      tmp.lerp(cSunWarm, azDot * horizonBand * 0.42);
+
+      colors[i * 3] = tmp.r;
+      colors[i * 3 + 1] = tmp.g;
+      colors[i * 3 + 2] = tmp.b;
+    }
+
+    skyGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const skyMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false
+      })
+    );
+    const skyDome = new THREE.Mesh(skyGeo, skyMat);
+    skyDome.position.set(0, -20, -180);
+    skyDome.castShadow = false;
+    skyDome.receiveShadow = false;
+    this.group.add(skyDome);
+
+    // Glowing horizon sun / moon disc + additive halo
+    const discTex =
+      kind === 'harbor'
+        ? this.createSunDiscTexture('#FFF3D6', '#FF8E42')
+        : kind === 'canyon'
+          ? this.createSunDiscTexture('#FFF8E4', '#F5BA64')
+          : this.createSunDiscTexture('#EAF8FF', '#38BDF8');
+
+    const haloTex =
+      kind === 'harbor'
+        ? this.createSunHaloTexture('255, 146, 72')
+        : kind === 'canyon'
+          ? this.createSunHaloTexture('245, 190, 108')
+          : this.createSunHaloTexture('56, 189, 248');
+
+    const discMat = this.trackMat(
+      new THREE.SpriteMaterial({
+        map: discTex,
+        transparent: true,
+        depthWrite: false,
+        fog: false
+      })
+    );
+    const haloMat = this.trackMat(
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false
+      })
+    );
+
+    const sunElev = kind === 'harbor' ? 58 : kind === 'canyon' ? 88 : 78;
+    const sunDist = 535;
+    const sx = sunDirX * sunDist;
+    const sz = -180 + sunDirZ * sunDist;
+
+    const haloSprite = new THREE.Sprite(haloMat);
+    haloSprite.position.set(sx, sunElev, sz);
+    haloSprite.scale.set(220, 220, 1);
+    haloSprite.castShadow = false;
+    this.group.add(haloSprite);
+
+    const discSprite = new THREE.Sprite(discMat);
+    discSprite.position.set(sx, sunElev, sz);
+    discSprite.scale.set(66, 66, 1);
+    discSprite.castShadow = false;
+    this.group.add(discSprite);
+  }
+
   private buildEnvironment(): void {
     const groundGeo = this.trackGeo(new THREE.PlaneGeometry(1200, 1200));
     groundGeo.rotateX(-Math.PI / 2);
@@ -128,13 +377,20 @@ export class TrackBuilder {
       })
     );
     const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.position.y = -0.35;
+    ground.position.set(0, -0.35, -180);
+    ground.castShadow = false;
     ground.receiveShadow = true;
     this.group.add(ground);
 
     // Subtle spatial reference grid for speed sensation
     const grid = new THREE.GridHelper(960, 48, 0x2c3444, 0x1e2430);
-    grid.position.y = -0.25;
+    grid.position.set(0, -0.25, -180);
+    this.trackGeo(grid.geometry);
+    if (Array.isArray(grid.material)) {
+      for (const m of grid.material) this.trackMat(m);
+    } else {
+      this.trackMat(grid.material);
+    }
     this.group.add(grid);
   }
 
@@ -218,11 +474,12 @@ export class TrackBuilder {
     const roadMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: this.createAsphaltTexture(),
-        roughness: 0.78,
-        metalness: 0.12
+        roughness: 0.66,
+        metalness: 0.16
       })
     );
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+    roadMesh.castShadow = false;
     roadMesh.receiveShadow = true;
     this.group.add(roadMesh);
 
@@ -240,6 +497,7 @@ export class TrackBuilder {
       })
     );
     const curbMesh = new THREE.Mesh(curbGeo, curbMat);
+    curbMesh.castShadow = false;
     curbMesh.receiveShadow = true;
     this.group.add(curbMesh);
 
@@ -286,10 +544,17 @@ export class TrackBuilder {
     const lineGeo = this.trackGeo(new THREE.PlaneGeometry(this.track.width, 3.2));
     lineGeo.rotateX(-Math.PI / 2);
     const lineMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: checkTex, roughness: 0.6 })
+      new THREE.MeshStandardMaterial({
+        map: checkTex,
+        roughness: 0.6,
+        polygonOffset: true,
+        polygonOffsetFactor: -1
+      })
     );
     const lineMesh = new THREE.Mesh(lineGeo, lineMat);
     lineMesh.position.y = 0.05;
+    lineMesh.castShadow = false;
+    lineMesh.receiveShadow = true;
     gantryGroup.add(lineMesh);
 
     // Gantry pillars & crossbar
@@ -301,12 +566,12 @@ export class TrackBuilder {
 
     const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
     leftPillar.position.set(-halfW, 4.1, 0);
-    leftPillar.castShadow = true;
+    leftPillar.castShadow = false;
     gantryGroup.add(leftPillar);
 
     const rightPillar = new THREE.Mesh(pillarGeo, pillarMat);
     rightPillar.position.set(halfW, 4.1, 0);
-    rightPillar.castShadow = true;
+    rightPillar.castShadow = false;
     gantryGroup.add(rightPillar);
 
     const barGeo = this.trackGeo(new THREE.BoxGeometry(this.track.width + 3.2, 1.5, 1.4));
@@ -321,10 +586,44 @@ export class TrackBuilder {
     );
     const bar = new THREE.Mesh(barGeo, barMat);
     bar.position.set(0, 8.0, 0);
-    bar.castShadow = true;
+    bar.castShadow = false;
     gantryGroup.add(bar);
 
     this.group.add(gantryGroup);
+  }
+
+  private buildStartingGridBoxes(): void {
+    const gridTex = this.createGridBoxTexture();
+    const gridGeo = this.trackGeo(new THREE.PlaneGeometry(2.65, 4.8));
+    gridGeo.rotateX(-Math.PI / 2);
+    const gridMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: gridTex,
+        transparent: true,
+        roughness: 0.65,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2
+      })
+    );
+
+    // Paint 6 staggered starting grid slots matching shared/physics.ts createInitialVehicleState
+    for (let slot = 0; slot < 6; slot++) {
+      const row = Math.floor(slot / 2);
+      const col = slot % 2 === 0 ? -1 : 1;
+      const startS = this.track.length - 12 - row * 7.5;
+      const sp = sampleTrackAtS(this.track, startS);
+      const lateral = col * 3.6;
+
+      const mesh = new THREE.Mesh(gridGeo, gridMat);
+      mesh.position.set(sp.x + sp.nx * lateral, sp.y + 0.045, sp.z + sp.nz * lateral);
+      mesh.rotation.order = 'YXZ';
+      mesh.rotation.y = Math.atan2(sp.tx, sp.tz);
+      mesh.rotation.x = -sp.slope;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+    }
   }
 
   private buildRamps(): void {
@@ -396,8 +695,150 @@ export class TrackBuilder {
       const mesh = new THREE.Mesh(geo, padMat);
       mesh.position.set((sx + ex) * 0.5, (spStart.y + spEnd.y) * 0.5 + 0.08, (sz + ez) * 0.5);
       mesh.rotation.y = Math.atan2(ex - sx, ez - sz);
+      mesh.castShadow = false;
       this.group.add(mesh);
     }
+  }
+
+  private buildInstancedArches(quality: QualityPreset): void {
+    const step = quality === 'low' ? 20 : 12;
+    const samples = this.track.samples;
+    const halfW = this.track.width * 0.5;
+
+    const archIndices: number[] = [];
+    for (let i = 0; i < samples.length; i += step) {
+      // Avoid overlapping the start/finish gantry and starting grid zone
+      if (i < 6 || i > samples.length - 8) continue;
+      archIndices.push(i);
+    }
+    if (archIndices.length === 0) return;
+
+    const frameMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#1b202b',
+        roughness: 0.45,
+        metalness: 0.55
+      })
+    );
+    const glowMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#1b202b',
+        emissive: this.track.theme.accentHex,
+        emissiveIntensity: 1.45,
+        roughness: 0.25
+      })
+    );
+
+    const pillarGeo = this.trackGeo(new THREE.BoxGeometry(0.46, 7.6, 0.56));
+    const beamGeo = this.trackGeo(new THREE.BoxGeometry(this.track.width + 3.6, 0.44, 0.62));
+    const glowGeo = this.trackGeo(new THREE.BoxGeometry(this.track.width + 2.4, 0.16, 0.70));
+
+    const pillars = new THREE.InstancedMesh(pillarGeo, frameMat, archIndices.length * 2);
+    const beams = new THREE.InstancedMesh(beamGeo, frameMat, archIndices.length);
+    const glowBars = new THREE.InstancedMesh(glowGeo, glowMat, archIndices.length);
+
+    pillars.castShadow = false;
+    beams.castShadow = false;
+    glowBars.castShadow = false;
+
+    const dummy = new THREE.Object3D();
+    const lateralDist = halfW + 1.55;
+
+    let pIdx = 0;
+    for (let a = 0; a < archIndices.length; a++) {
+      const sp = samples[archIndices[a]];
+      const yaw = Math.atan2(sp.tx, sp.tz);
+
+      for (const side of [-1, 1]) {
+        dummy.position.set(
+          sp.x + sp.nx * side * lateralDist,
+          sp.y + 3.8,
+          sp.z + sp.nz * side * lateralDist
+        );
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        pillars.setMatrixAt(pIdx++, dummy.matrix);
+      }
+
+      dummy.position.set(sp.x, sp.y + 7.45, sp.z);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      beams.setMatrixAt(a, dummy.matrix);
+
+      dummy.position.set(sp.x, sp.y + 7.18, sp.z);
+      dummy.updateMatrix();
+      glowBars.setMatrixAt(a, dummy.matrix);
+    }
+
+    pillars.instanceMatrix.needsUpdate = true;
+    beams.instanceMatrix.needsUpdate = true;
+    glowBars.instanceMatrix.needsUpdate = true;
+
+    this.group.add(pillars, beams, glowBars);
+  }
+
+  private buildCheckpointBeacons(): void {
+    const cpCount = Math.max(1, this.track.checkpoints);
+    const halfW = this.track.width * 0.5;
+    const totalInstances = cpCount * 2;
+
+    const baseGeo = this.trackGeo(new THREE.BoxGeometry(0.42, 1.35, 0.42));
+    const baseMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#202634',
+        roughness: 0.4,
+        metalness: 0.55
+      })
+    );
+
+    const finGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 4.4, 0.22));
+    const finMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: this.track.theme.accentHex,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+
+    const bases = new THREE.InstancedMesh(baseGeo, baseMat, totalInstances);
+    const fins = new THREE.InstancedMesh(finGeo, finMat, totalInstances);
+    bases.castShadow = false;
+    fins.castShadow = false;
+
+    const dummy = new THREE.Object3D();
+    let idx = 0;
+
+    for (let k = 0; k < cpCount; k++) {
+      const s = (k / cpCount) * this.track.length;
+      const sp = sampleTrackAtS(this.track, s);
+      const yaw = Math.atan2(sp.tx, sp.tz);
+      // Slight extra offset at k=0 so beacons sit cleanly outside the start gantry pillars
+      const lateralDist = k === 0 ? halfW + 2.35 : halfW + 1.95;
+
+      for (const side of [-1, 1]) {
+        const bx = sp.x + sp.nx * side * lateralDist;
+        const bz = sp.z + sp.nz * side * lateralDist;
+
+        dummy.position.set(bx, sp.y + 0.68, bz);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        bases.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(bx, sp.y + 3.4, bz);
+        dummy.updateMatrix();
+        fins.setMatrixAt(idx, dummy.matrix);
+        idx++;
+      }
+    }
+
+    bases.instanceMatrix.needsUpdate = true;
+    fins.instanceMatrix.needsUpdate = true;
+    this.group.add(bases, fins);
   }
 
   private buildInstancedScenery(quality: QualityPreset): void {
@@ -421,6 +862,7 @@ export class TrackBuilder {
       })
     );
     const pylons = new THREE.InstancedMesh(pylonGeo, pylonMat, pylonIndices.length * 2);
+    pylons.castShadow = false;
     const dummy = new THREE.Object3D();
 
     let pIdx = 0;

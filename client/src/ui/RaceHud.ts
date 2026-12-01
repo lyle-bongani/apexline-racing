@@ -14,6 +14,56 @@ export interface RaceHudCallbacks {
   onToggleAutoGas: () => boolean;
   onReturnToLobby: () => void;
   onRaceAgain: () => void;
+  onToggleMute?: () => boolean;
+}
+
+const SPEED_ARC_LEN = 276.46;
+const RPM_ARC_LEN = 226.19;
+const MAX_GAUGE_KMH = 360;
+const NITRO_SEGMENT_COUNT = 10;
+
+const GEAR_BANDS: ReadonlyArray<readonly [number, number]> = [
+  [0, 58],
+  [58, 112],
+  [112, 168],
+  [168, 224],
+  [224, 282],
+  [282, 380]
+];
+
+const SVG_SOUND_ON =
+  '<svg class="icon-unmuted" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+
+const SVG_SOUND_OFF =
+  '<svg class="icon-muted" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+
+function buildGaugeTicks(): string {
+  const cx = 92;
+  const cy = 78;
+  const rInner = 71;
+  const rOuter = 76;
+  const lines: string[] = [];
+  for (let i = 0; i <= 8; i++) {
+    const deg = 150 + i * 30;
+    const rad = (deg * Math.PI) / 180;
+    const x1 = (cx + rInner * Math.cos(rad)).toFixed(1);
+    const y1 = (cy + rInner * Math.sin(rad)).toFixed(1);
+    const x2 = (cx + rOuter * Math.cos(rad)).toFixed(1);
+    const y2 = (cy + rOuter * Math.sin(rad)).toFixed(1);
+    const cls = i >= 7 ? 'gauge-tick redline' : 'gauge-tick';
+    lines.push(`<line class="${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`);
+  }
+  return lines.join('');
+}
+
+function formatRaceTime(elapsedMs: number): string {
+  const clamped = elapsedMs > 0 ? elapsedMs : 0;
+  const totalTenths = Math.floor(clamped / 100);
+  const tenths = totalTenths % 10;
+  const totalSec = Math.floor(totalTenths / 10);
+  const sec = totalSec % 60;
+  const min = Math.floor(totalSec / 60);
+  return `${min < 10 ? '0' : ''}${min}:${sec < 10 ? '0' : ''}${sec}.${tenths}`;
 }
 
 export class RaceHud {
@@ -29,14 +79,23 @@ export class RaceHud {
   private mapOy = 0;
   private mapMinZ = 0;
 
-  // Cached DOM refs for zero-thrash 15Hz updates
+  // Cached DOM refs for zero-thrash updates
   private rankNumEl!: HTMLElement;
   private rankSubEl!: HTMLElement;
   private lapNumEl!: HTMLElement;
   private lapSubEl!: HTMLElement;
+  private timerEl!: HTMLElement;
   private perfEl!: HTMLElement;
   private speedEl!: HTMLElement;
-  private nitroFillEl!: HTMLDivElement;
+  private gearEl!: HTMLElement;
+  private speedArcEl!: SVGPathElement;
+  private rpmArcEl!: SVGPathElement;
+  private nitroPctEl!: HTMLElement;
+  private nitroTrackEl!: HTMLElement;
+  private nitroSegments: HTMLSpanElement[] = [];
+  private speedoCardEl!: HTMLDivElement;
+  private driftPillEl!: HTMLDivElement;
+  private driftPillTextEl!: HTMLSpanElement;
   private pSlotEl!: HTMLElement;
   private pIconEl!: HTMLElement;
   private pLabelEl!: HTMLElement;
@@ -44,16 +103,26 @@ export class RaceHud {
   private centerEl!: HTMLElement;
   private bannerEl!: HTMLDivElement;
   private autoGasBtn!: HTMLButtonElement;
+  private muteBtnEl!: HTMLButtonElement;
 
   private lastRank = -1;
   private lastTotalRacers = -1;
   private lastLap = -1;
   private lastTotalLaps = -1;
+  private lastTimerText = '';
   private lastPowerUp: PowerUpType | null | undefined = undefined;
   private lastUsingPhone: boolean | null = null;
   private lastSpeed = -1;
+  private lastGear = '';
+  private lastSpeedDash = '';
+  private lastRpmDash = '';
+  private lastRedline = false;
   private lastNitro = -1;
+  private lastNitroLit = -1;
+  private lastBoosting = false;
+  private lastStatusKey: '' | 'boost' | 'drift' | 'shield' = '';
   private lastPerfText = '';
+  private isMuted = false;
 
   private quality: QualityPreset = 'medium';
   private totalLaps = 3;
@@ -73,6 +142,11 @@ export class RaceHud {
   }
 
   private buildDom(): void {
+    const nitroSegMarkup = Array.from({ length: NITRO_SEGMENT_COUNT }, (_, idx) => {
+      const tier = idx >= 8 ? 'high' : idx >= 4 ? 'mid' : 'low';
+      return `<span class="nitro-seg tier-${tier}" data-nitro-seg="${idx}"></span>`;
+    }).join('');
+
     this.el.innerHTML = `
       <div class="hud-top">
         <div class="hud-top-left">
@@ -81,9 +155,15 @@ export class RaceHud {
               <span class="stat-label">Position</span>
               <span class="stat-val tabular"><span id="hud-rank-num">1</span><span class="stat-sub" id="hud-rank-sub">/1</span></span>
             </div>
+            <div class="stat-divider" aria-hidden="true"></div>
             <div class="stat-block">
               <span class="stat-label">Lap</span>
               <span class="stat-val tabular"><span id="hud-lap-num">1</span><span class="stat-sub" id="hud-lap-sub">/3</span></span>
+            </div>
+            <div class="stat-divider" aria-hidden="true"></div>
+            <div class="stat-block">
+              <span class="stat-label">Time</span>
+              <span class="stat-val stat-time tabular" id="hud-timer">00:00.0</span>
             </div>
           </div>
           <div class="minimap-box">
@@ -102,6 +182,9 @@ export class RaceHud {
               )
               .join('')}
           </div>
+          <button id="hud-mute-btn" class="btn btn-sm mute-btn" type="button" aria-label="Mute audio" aria-pressed="false" title="Toggle Audio">
+            ${SVG_SOUND_ON}${SVG_SOUND_OFF}
+          </button>
           <button id="hud-exit-btn" class="btn btn-sm">Lobby</button>
         </div>
       </div>
@@ -120,13 +203,41 @@ export class RaceHud {
             <div class="powerup-name" id="hud-powerup-label">EMPTY</div>
           </div>
 
-          <div class="speedo-card">
-            <div class="speed-row">
-              <span class="speed-num tabular" id="hud-speed">0</span>
-              <span class="speed-unit">KM/H</span>
+          <div class="speedo-stack">
+            <div class="status-pill" id="hud-status-pill" aria-hidden="true">
+              <span class="status-pill-dot" aria-hidden="true"></span>
+              <span id="hud-status-pill-text"></span>
             </div>
-            <div class="nitro-track">
-              <div class="nitro-fill" id="hud-nitro-fill" style="width:60%;"></div>
+
+            <div class="speedo-card" id="hud-speedo-card">
+              <div class="speedo-gauge-wrap">
+                <svg class="speedo-svg" width="184" height="118" viewBox="0 0 184 118" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="hud-speed-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#38BDF8"/>
+                      <stop offset="65%" stop-color="#E5A93C"/>
+                      <stop offset="100%" stop-color="#E85D6C"/>
+                    </linearGradient>
+                  </defs>
+                  <g>${buildGaugeTicks()}</g>
+                  <path class="gauge-track" d="M 34.84 111 A 66 66 0 1 1 149.16 111"/>
+                  <path id="hud-speed-arc" class="gauge-speed-arc" d="M 34.84 111 A 66 66 0 1 1 149.16 111" stroke="url(#hud-speed-grad)" stroke-dasharray="${SPEED_ARC_LEN}" stroke-dashoffset="${SPEED_ARC_LEN}"/>
+                  <path class="gauge-rpm-track" d="M 45.23 105 A 54 54 0 1 1 138.77 105"/>
+                  <path id="hud-rpm-arc" class="gauge-rpm-arc" d="M 45.23 105 A 54 54 0 1 1 138.77 105" stroke-dasharray="${RPM_ARC_LEN}" stroke-dashoffset="${(RPM_ARC_LEN * 0.86).toFixed(2)}"/>
+                </svg>
+                <div class="speedo-readout">
+                  <span class="gear-badge tabular" id="hud-gear">G1</span>
+                  <span class="speed-num tabular" id="hud-speed">0</span>
+                  <span class="speed-unit">KM/H</span>
+                </div>
+              </div>
+              <div class="nitro-section">
+                <div class="nitro-header">
+                  <span class="nitro-label">NITRO</span>
+                  <span class="nitro-pct tabular" id="hud-nitro-pct">60%</span>
+                </div>
+                <div class="nitro-segments" id="hud-nitro-segments">${nitroSegMarkup}</div>
+              </div>
             </div>
           </div>
         </div>
@@ -139,9 +250,18 @@ export class RaceHud {
     this.rankSubEl = this.el.querySelector('#hud-rank-sub')!;
     this.lapNumEl = this.el.querySelector('#hud-lap-num')!;
     this.lapSubEl = this.el.querySelector('#hud-lap-sub')!;
+    this.timerEl = this.el.querySelector('#hud-timer')!;
     this.perfEl = this.el.querySelector('#hud-perf')!;
     this.speedEl = this.el.querySelector('#hud-speed')!;
-    this.nitroFillEl = this.el.querySelector('#hud-nitro-fill') as HTMLDivElement;
+    this.gearEl = this.el.querySelector('#hud-gear')!;
+    this.speedArcEl = this.el.querySelector('#hud-speed-arc') as SVGPathElement;
+    this.rpmArcEl = this.el.querySelector('#hud-rpm-arc') as SVGPathElement;
+    this.nitroPctEl = this.el.querySelector('#hud-nitro-pct')!;
+    this.nitroTrackEl = this.el.querySelector('#hud-nitro-segments')!;
+    this.nitroSegments = Array.from(this.nitroTrackEl.querySelectorAll<HTMLSpanElement>('[data-nitro-seg]'));
+    this.speedoCardEl = this.el.querySelector('#hud-speedo-card') as HTMLDivElement;
+    this.driftPillEl = this.el.querySelector('#hud-status-pill') as HTMLDivElement;
+    this.driftPillTextEl = this.el.querySelector('#hud-status-pill-text') as HTMLSpanElement;
     this.pSlotEl = this.el.querySelector('#hud-powerup-slot')!;
     this.pIconEl = this.el.querySelector('#hud-powerup-icon')!;
     this.pLabelEl = this.el.querySelector('#hud-powerup-label')!;
@@ -149,11 +269,17 @@ export class RaceHud {
     this.centerEl = this.el.querySelector('#hud-center-overlay')!;
     this.bannerEl = this.el.querySelector('#hud-event-banner') as HTMLDivElement;
     this.autoGasBtn = this.el.querySelector('#hud-autogas-btn') as HTMLButtonElement;
+    this.muteBtnEl = this.el.querySelector('#hud-mute-btn') as HTMLButtonElement;
 
     this.autoGasBtn.onclick = () => {
       const on = this.callbacks.onToggleAutoGas();
       this.autoGasBtn.textContent = `Auto-Gas: ${on ? 'ON' : 'OFF'}`;
       this.lastUsingPhone = null;
+    };
+
+    this.muteBtnEl.onclick = () => {
+      const muted = this.callbacks.onToggleMute ? this.callbacks.onToggleMute() : !this.isMuted;
+      this.setMuted(muted);
     };
 
     this.el.querySelectorAll<HTMLButtonElement>('[data-hud-quality]').forEach((btn) => {
@@ -166,6 +292,8 @@ export class RaceHud {
 
     const exitBtn = this.el.querySelector<HTMLButtonElement>('#hud-exit-btn');
     if (exitBtn) exitBtn.onclick = () => this.callbacks.onReturnToLobby();
+
+    this.syncNitroSegments(60);
   }
 
   setQuality(q: QualityPreset): void {
@@ -173,6 +301,14 @@ export class RaceHud {
     this.el.querySelectorAll<HTMLButtonElement>('[data-hud-quality]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.hudQuality === q);
     });
+  }
+
+  setMuted(muted: boolean): void {
+    if (muted === this.isMuted && this.muteBtnEl.classList.contains('muted') === muted) return;
+    this.isMuted = muted;
+    this.muteBtnEl.classList.toggle('muted', muted);
+    this.muteBtnEl.setAttribute('aria-pressed', String(muted));
+    this.muteBtnEl.setAttribute('aria-label', muted ? 'Unmute audio' : 'Mute audio');
   }
 
   configureLobby(lobby: LobbyState, localSlot: number): void {
@@ -265,7 +401,8 @@ export class RaceHud {
     fps: number,
     pingMs: number,
     track: TrackGeometryData,
-    allCars: VehicleNetState[]
+    allCars: VehicleNetState[],
+    elapsedMs = 0
   ): void {
     if (car.rank !== this.lastRank) {
       this.lastRank = car.rank;
@@ -286,6 +423,12 @@ export class RaceHud {
       this.lapSubEl.textContent = `/${this.totalLaps}`;
     }
 
+    const timerText = formatRaceTime(elapsedMs);
+    if (timerText !== this.lastTimerText) {
+      this.lastTimerText = timerText;
+      this.timerEl.textContent = timerText;
+    }
+
     const perfText = `${fps} FPS | ${pingMs} ms`;
     if (perfText !== this.lastPerfText) {
       this.lastPerfText = perfText;
@@ -296,12 +439,45 @@ export class RaceHud {
     if (kmh !== this.lastSpeed) {
       this.lastSpeed = kmh;
       this.speedEl.textContent = String(kmh);
+      this.updateSpeedGauge(kmh);
     }
 
     const nitroPct = Math.round(Math.max(0, Math.min(100, car.nitro)));
     if (nitroPct !== this.lastNitro) {
       this.lastNitro = nitroPct;
-      this.nitroFillEl.style.width = `${nitroPct}%`;
+      this.nitroPctEl.textContent = `${nitroPct}%`;
+      this.syncNitroSegments(nitroPct);
+    }
+
+    const isBoosting = car.boosting || car.boostPadTimer > 0;
+    if (isBoosting !== this.lastBoosting) {
+      this.lastBoosting = isBoosting;
+      this.nitroTrackEl.classList.toggle('boosting', isBoosting);
+      this.speedoCardEl.classList.toggle('boosting', isBoosting);
+    }
+
+    const statusKey: '' | 'boost' | 'drift' | 'shield' = isBoosting
+      ? 'boost'
+      : car.drifting
+        ? 'drift'
+        : car.shieldTimer > 0
+          ? 'shield'
+          : '';
+    if (statusKey !== this.lastStatusKey) {
+      this.lastStatusKey = statusKey;
+      if (statusKey === '') {
+        this.driftPillEl.className = 'status-pill';
+        this.driftPillEl.setAttribute('aria-hidden', 'true');
+      } else {
+        this.driftPillTextEl.textContent =
+          statusKey === 'boost'
+            ? 'NITRO SURGE'
+            : statusKey === 'drift'
+              ? 'DRIFTING +NITRO'
+              : 'SHIELD ACTIVE';
+        this.driftPillEl.className = `status-pill visible is-${statusKey}`;
+        this.driftPillEl.setAttribute('aria-hidden', 'false');
+      }
     }
 
     if (car.heldPowerUp !== this.lastPowerUp) {
@@ -319,6 +495,53 @@ export class RaceHud {
     }
 
     this.drawMinimap(track, allCars, car.slot);
+  }
+
+  private updateSpeedGauge(kmh: number): void {
+    const speedFrac = Math.max(0, Math.min(1, kmh / MAX_GAUGE_KMH));
+    const speedDash = (SPEED_ARC_LEN * (1 - speedFrac)).toFixed(2);
+    if (speedDash !== this.lastSpeedDash) {
+      this.lastSpeedDash = speedDash;
+      this.speedArcEl.style.strokeDashoffset = speedDash;
+    }
+
+    let gearIdx = 0;
+    for (let i = 0; i < GEAR_BANDS.length; i++) {
+      if (kmh >= GEAR_BANDS[i][0]) gearIdx = i;
+    }
+    const gearLabel = `G${gearIdx + 1}`;
+    if (gearLabel !== this.lastGear) {
+      this.lastGear = gearLabel;
+      this.gearEl.textContent = gearLabel;
+    }
+
+    const [bandMin, bandMax] = GEAR_BANDS[gearIdx];
+    const rpmFrac =
+      kmh <= 1
+        ? 0.14
+        : 0.24 + 0.76 * Math.max(0, Math.min(1, (kmh - bandMin) / Math.max(1, bandMax - bandMin)));
+    const rpmDash = (RPM_ARC_LEN * (1 - rpmFrac)).toFixed(2);
+    if (rpmDash !== this.lastRpmDash) {
+      this.lastRpmDash = rpmDash;
+      this.rpmArcEl.style.strokeDashoffset = rpmDash;
+    }
+
+    const isRedline = rpmFrac >= 0.86;
+    if (isRedline !== this.lastRedline) {
+      this.lastRedline = isRedline;
+      this.rpmArcEl.classList.toggle('redline', isRedline);
+      this.gearEl.classList.toggle('redline', isRedline);
+    }
+  }
+
+  private syncNitroSegments(nitroPct: number): void {
+    const litCount =
+      nitroPct <= 0 ? 0 : Math.min(NITRO_SEGMENT_COUNT, Math.max(1, Math.round(nitroPct / 10)));
+    if (litCount === this.lastNitroLit) return;
+    this.lastNitroLit = litCount;
+    for (let i = 0; i < this.nitroSegments.length; i++) {
+      this.nitroSegments[i].classList.toggle('active', i < litCount);
+    }
   }
 
   private cacheTrackMinimap(track: TrackGeometryData): void {

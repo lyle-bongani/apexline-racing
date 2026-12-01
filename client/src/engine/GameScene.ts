@@ -76,7 +76,8 @@ export class GameScene {
   private rafId = 0;
   private lobbySlotsRef: LobbyState['slots'] = [];
 
-  public onLocalTelemetry?: (car: VehicleNetState, usingPhone: boolean) => void;
+  public onLocalTelemetry?: (car: VehicleNetState, usingPhone: boolean, elapsedMs: number) => void;
+  public onFrameJuice?: (dt: number, car: VehicleNetState | null, racing: boolean) => void;
   public onSendInput?: (input: ControlInput) => void;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -443,6 +444,7 @@ export class GameScene {
     if (this.phase === 'lobby') {
       this.chaseCam.updateOrbitalPreview(this.trackData, this.rendererMgr.camera, dt);
       this.powerUpSystem?.syncState([], [], dt);
+      this.onFrameJuice?.(dt, null, false);
       this.rendererMgr.render(dt);
       return;
     }
@@ -558,10 +560,11 @@ export class GameScene {
       this.rendererMgr.updateSunFollow(focusCar.x, focusCar.z);
       if (this.onLocalTelemetry && now - this.lastHudUpdateAt >= 66) {
         this.lastHudUpdateAt = now;
-        this.onLocalTelemetry(focusCar, phoneActive);
+        this.onLocalTelemetry(focusCar, phoneActive, this.elapsedMs);
       }
     }
 
+    this.onFrameJuice?.(dt, focusCar, this.phase === 'racing');
     this.powerUpSystem?.syncState(this.latestPowerUps, this.latestProjectiles, dt);
     this.rendererMgr.render(dt);
   };

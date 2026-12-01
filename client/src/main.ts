@@ -1,12 +1,22 @@
 import './styles.css';
 import type { LobbyState, QualityPreset } from '@apexline/shared';
+import { AudioEngine } from './engine/AudioEngine.js';
 import { GameScene } from './engine/GameScene.js';
+import { SpeedLinesOverlay } from './engine/SpeedLinesOverlay.js';
 import { SocketClient, getApiBaseUrl } from './net/socketClient.js';
 import { LobbyView, type NetworkInfo } from './ui/LobbyView.js';
 import { RaceHud } from './ui/RaceHud.js';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const uiRoot = document.getElementById('app-ui') as HTMLDivElement;
+
+const audio = new AudioEngine();
+const speedLines = new SpeedLinesOverlay();
+canvas.insertAdjacentElement('afterend', speedLines.el);
+
+const unlockAudio = () => audio.unlock();
+window.addEventListener('pointerdown', unlockAudio, { once: true });
+window.addEventListener('keydown', unlockAudio, { once: true });
 
 const gameScene = new GameScene(canvas);
 const socket = new SocketClient();
@@ -55,9 +65,14 @@ const raceHud = new RaceHud({
     gameScene.setAutoGas(next);
     return next;
   },
+  onToggleMute: () => {
+    audio.unlock();
+    return audio.toggleMute();
+  },
   onReturnToLobby: () => socket.send({ type: 'return_to_lobby' }),
   onRaceAgain: () => socket.send({ type: 'start_race' })
 });
+raceHud.setMuted(audio.muted);
 
 function showView(mode: 'lobby' | 'race'): void {
   uiRoot.innerHTML = '';
@@ -102,14 +117,34 @@ gameScene.onSendInput = (input) => {
   socket.send({ type: 'input', input });
 };
 
-gameScene.onLocalTelemetry = (car, usingPhone) => {
+gameScene.onLocalTelemetry = (car, usingPhone, elapsedMs) => {
   raceHud.updateTelemetry(
     car,
     usingPhone,
     gameScene.rendererMgr.fps,
     socket.pingMs,
     gameScene.trackData,
-    gameScene.getActiveVehiclesForMinimap()
+    gameScene.getActiveVehiclesForMinimap(),
+    elapsedMs
+  );
+};
+
+gameScene.onFrameJuice = (dt, car, racing) => {
+  if (!car) {
+    audio.updateDriving(0, false, false, true, false);
+    speedLines.update(dt, 0, false, false, false, false, false);
+    return;
+  }
+  const kmh = car.speed * 3.6;
+  audio.updateDriving(kmh, car.drifting, car.boosting, car.grounded, racing);
+  speedLines.update(
+    dt,
+    kmh,
+    car.boosting,
+    car.drifting,
+    car.shieldTimer > 0,
+    car.stunTimer > 0,
+    racing
   );
 };
 
@@ -139,6 +174,7 @@ socket.onMessage((msg) => {
       if (currentLobby) raceHud.configureLobby(currentLobby, localSlot);
       gameScene.onCountdown(msg.vehicles, msg.trackId, msg.totalLaps);
       raceHud.setCountdown(msg.seconds);
+      audio.playCountdown(msg.seconds);
       if (msg.seconds === 0) gameScene.setRacingPhase();
       break;
 
@@ -149,6 +185,9 @@ socket.onMessage((msg) => {
     case 'race_event':
       gameScene.onRaceEvent(msg.event);
       raceHud.showEvent(msg.event, localSlot);
+      if (msg.event.slot === localSlot || msg.event.type === 'shockwave') {
+        audio.playEvent(msg.event.type);
+      }
       break;
 
     case 'race_finished':

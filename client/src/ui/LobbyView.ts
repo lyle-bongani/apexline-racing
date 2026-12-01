@@ -7,6 +7,12 @@ import {
 } from '@apexline/shared';
 import { SVG_BOT, SVG_COPY, SVG_DESKTOP, SVG_LOGO, SVG_PHONE } from './icons.js';
 
+const TRACK_ACCENTS: Record<TrackId, string> = {
+  'sunset-circuit': '#E5A93C',
+  'apex-switchback': '#CFAE7B',
+  'neon-gridway': '#38BDF8'
+};
+
 export interface NetworkInfo {
   port: number;
   lanIp: string | null;
@@ -169,12 +175,15 @@ export class LobbyView {
             <div class="track-grid">
               ${TRACK_LIST.map((t) => {
                 const selected = lobby?.trackId === t.id;
+                const accent = TRACK_ACCENTS[t.id] ?? '#E5A93C';
                 return `
                   <button
                     class="track-card ${selected ? 'selected' : ''}"
                     data-track="${t.id}"
+                    style="--track-accent:${accent};"
                     ${isHost ? '' : 'disabled'}
                   >
+                    <span class="track-card-accent" aria-hidden="true"></span>
                     <div class="track-card-name">${t.name}</div>
                     <div class="track-card-sub">${t.subtitle}</div>
                   </button>

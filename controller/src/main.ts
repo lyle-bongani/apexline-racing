@@ -20,6 +20,25 @@ let inputMgr: TouchInputManager | null = null;
 let swipeCanvas: SwipeCanvas | null = null;
 let inputLoopId: number | null = null;
 
+interface CockpitRefs {
+  cockpit: HTMLDivElement;
+  leftZone: HTMLDivElement;
+  rightZone: HTMLDivElement;
+  badge: HTMLDivElement;
+  hintAutoGas: HTMLSpanElement;
+  lap: HTMLSpanElement;
+  speed: HTMLSpanElement;
+  nitroMini: HTMLDivElement;
+  deckNitroFill: HTMLDivElement;
+  puPad: HTMLButtonElement;
+  puLabel: HTMLSpanElement;
+  countdownBanner: HTMLDivElement;
+  countdownSub: HTMLSpanElement;
+  countdownValue: HTMLSpanElement;
+}
+
+let cockpitRefs: CockpitRefs | null = null;
+
 const SVG_ROTATE = `<svg class="rotate-icon" width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M10 18h4"/></svg>`;
 const SVG_LEFT = `<svg class="steer-chevron" width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`;
 const SVG_RIGHT = `<svg class="steer-chevron" width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>`;
@@ -88,6 +107,7 @@ function cleanupCockpit(): void {
   inputMgr = null;
   swipeCanvas?.dispose();
   swipeCanvas = null;
+  cockpitRefs = null;
 }
 
 function renderCockpit(): void {
@@ -109,7 +129,7 @@ function renderCockpit(): void {
         </div>
 
         <div class="bar-group">
-          <span id="ctrl-lap" class="tabular" style="font-size:12px;font-weight:700;color:var(--muted);">LOBBY</span>
+          <span id="ctrl-lap" class="tabular bar-lap">LOBBY</span>
           <span id="ctrl-speed" class="speed-pill tabular">0 KM/H</span>
           <div class="nitro-mini"><div id="ctrl-nitro" class="nitro-mini-fill" style="width:60%;"></div></div>
         </div>
@@ -122,13 +142,24 @@ function renderCockpit(): void {
       </header>
 
       <div class="touch-deck" id="touch-deck">
+        <div class="deck-nitro-track" aria-hidden="true">
+          <div id="deck-nitro-fill" class="deck-nitro-fill" style="transform:scaleX(0.6);"></div>
+        </div>
+
         <div class="swipe-hints">
-          <span>Auto-Drive ON</span>
+          <span id="hint-autogas">Auto-Drive ON</span>
           <span>Swipe Up: Nitro</span>
           <span>Swipe Down: Drift</span>
         </div>
 
         <div id="gesture-badge" class="gesture-badge"></div>
+
+        <div id="countdown-banner" class="countdown-banner" aria-live="polite" aria-hidden="true">
+          <div class="countdown-card">
+            <span id="countdown-sub" class="countdown-sub">RACE START</span>
+            <span id="countdown-value" class="countdown-value tabular">3</span>
+          </div>
+        </div>
 
         <div id="zone-left" class="steer-zone left">
           ${SVG_LEFT}
@@ -150,6 +181,23 @@ function renderCockpit(): void {
   bindPortraitOverride();
 
   const deck = document.getElementById('touch-deck') as HTMLDivElement;
+  cockpitRefs = {
+    cockpit: document.getElementById('cockpit-deck') as HTMLDivElement,
+    leftZone: document.getElementById('zone-left') as HTMLDivElement,
+    rightZone: document.getElementById('zone-right') as HTMLDivElement,
+    badge: document.getElementById('gesture-badge') as HTMLDivElement,
+    hintAutoGas: document.getElementById('hint-autogas') as HTMLSpanElement,
+    lap: document.getElementById('ctrl-lap') as HTMLSpanElement,
+    speed: document.getElementById('ctrl-speed') as HTMLSpanElement,
+    nitroMini: document.getElementById('ctrl-nitro') as HTMLDivElement,
+    deckNitroFill: document.getElementById('deck-nitro-fill') as HTMLDivElement,
+    puPad: document.getElementById('btn-powerup') as HTMLButtonElement,
+    puLabel: document.getElementById('ctrl-pu-label') as HTMLSpanElement,
+    countdownBanner: document.getElementById('countdown-banner') as HTMLDivElement,
+    countdownSub: document.getElementById('countdown-sub') as HTMLSpanElement,
+    countdownValue: document.getElementById('countdown-value') as HTMLSpanElement
+  };
+
   swipeCanvas = new SwipeCanvas();
   deck.appendChild(swipeCanvas.canvas);
 
@@ -167,8 +215,7 @@ function renderCockpit(): void {
     net.send({ type: 'input', input });
   }, 50);
 
-  const puBtn = document.getElementById('btn-powerup') as HTMLButtonElement;
-  puBtn.addEventListener('pointerdown', (e) => {
+  cockpitRefs.puPad.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     e.preventDefault();
     inputMgr?.triggerPowerUp();
@@ -183,6 +230,7 @@ function renderCockpit(): void {
   };
 
   const autoGasBtn = document.getElementById('btn-autogas') as HTMLButtonElement;
+  autoGasBtn.textContent = `Auto-Gas: ${inputMgr.autoGas ? 'ON' : 'OFF'}`;
   autoGasBtn.onclick = () => {
     if (!inputMgr) return;
     const on = inputMgr.toggleAutoGas();
@@ -206,60 +254,86 @@ function renderCockpit(): void {
 }
 
 function updateCockpitVisuals(v: TouchInputVisualState): void {
-  const left = document.getElementById('zone-left');
-  const right = document.getElementById('zone-right');
-  const badge = document.getElementById('gesture-badge');
+  if (!cockpitRefs) return;
+  const { cockpit, leftZone, rightZone, badge, hintAutoGas } = cockpitRefs;
 
-  if (left) {
-    left.classList.toggle('active-steer', v.steerLeft);
-    left.classList.toggle('active-boost', v.boosting);
-    left.classList.toggle('active-brake', v.braking);
-  }
-  if (right) {
-    right.classList.toggle('active-steer', v.steerRight);
-    right.classList.toggle('active-boost', v.boosting);
-    right.classList.toggle('active-brake', v.braking);
-  }
-  if (badge) {
-    if (v.boosting) {
-      badge.className = 'gesture-badge boost';
-      badge.textContent = 'NITRO BOOST';
-    } else if (v.braking) {
-      badge.className = 'gesture-badge brake';
-      badge.textContent = 'BRAKE / DRIFT';
-    } else {
-      badge.className = 'gesture-badge';
-      badge.textContent = '';
-    }
+  cockpit.classList.toggle('status-boost', v.boosting);
+
+  leftZone.classList.toggle('active-steer', v.steerLeft);
+  leftZone.classList.toggle('active-boost', v.boosting);
+  leftZone.classList.toggle('active-brake', v.braking);
+
+  rightZone.classList.toggle('active-steer', v.steerRight);
+  rightZone.classList.toggle('active-boost', v.boosting);
+  rightZone.classList.toggle('active-brake', v.braking);
+
+  hintAutoGas.textContent = v.autoGas ? 'Auto-Drive ON' : 'Auto-Drive OFF';
+
+  if (v.boosting) {
+    badge.className = 'gesture-badge boost';
+    badge.textContent = 'NITRO BOOST';
+  } else if (v.braking) {
+    badge.className = 'gesture-badge brake';
+    badge.textContent = 'BRAKE / DRIFT';
+  } else {
+    badge.className = 'gesture-badge';
+    badge.textContent = '';
   }
 }
 
 function applyTelemetry(t: ControllerTelemetry): void {
-  const lapEl = document.getElementById('ctrl-lap');
-  const spdEl = document.getElementById('ctrl-speed');
-  const nitroEl = document.getElementById('ctrl-nitro') as HTMLDivElement | null;
-  const puPad = document.getElementById('btn-powerup');
-  const puLabel = document.getElementById('ctrl-pu-label');
+  if (!cockpitRefs) return;
+  const {
+    cockpit,
+    lap,
+    speed,
+    nitroMini,
+    deckNitroFill,
+    puPad,
+    puLabel,
+    countdownBanner,
+    countdownSub,
+    countdownValue
+  } = cockpitRefs;
 
-  if (lapEl) {
-    if (t.racePhase === 'countdown') lapEl.textContent = `START IN ${t.countdownSeconds}`;
-    else if (t.racePhase === 'racing') lapEl.textContent = `P${t.rank}/${t.totalRacers} | L${t.lap}/${t.totalLaps}`;
-    else if (t.racePhase === 'finished') lapEl.textContent = `FINISHED #${t.rank}`;
-    else lapEl.textContent = 'LOBBY';
+  cockpit.classList.toggle('status-shield', t.shieldActive);
+  cockpit.classList.toggle('status-stunned', t.stunned);
+
+  const isCountdown = t.racePhase === 'countdown';
+  countdownBanner.classList.toggle('visible', isCountdown);
+  countdownBanner.setAttribute('aria-hidden', String(!isCountdown));
+  if (isCountdown) {
+    const isGo = t.countdownSeconds <= 0;
+    countdownBanner.classList.toggle('go', isGo);
+    countdownValue.textContent = isGo ? 'GO!' : String(t.countdownSeconds);
+    countdownSub.textContent = isGo ? 'FULL THROTTLE' : 'RACE START';
+  } else {
+    countdownBanner.classList.remove('go');
   }
 
-  if (spdEl) spdEl.textContent = `${t.speedKmh} KM/H`;
-  if (nitroEl) nitroEl.style.width = `${Math.max(0, Math.min(100, t.nitro))}%`;
+  if (t.racePhase === 'countdown') {
+    lap.textContent = t.countdownSeconds > 0 ? `START IN ${t.countdownSeconds}` : 'GO!';
+  } else if (t.racePhase === 'racing') {
+    lap.textContent = `P${t.rank}/${t.totalRacers} | L${t.lap}/${t.totalLaps}`;
+  } else if (t.racePhase === 'finished') {
+    lap.textContent = `FINISHED #${t.rank}`;
+  } else {
+    lap.textContent = 'LOBBY';
+  }
+
+  speed.textContent = `${t.speedKmh} KM/H`;
+
+  const nitroPct = Math.max(0, Math.min(100, t.nitro));
+  nitroMini.style.width = `${nitroPct}%`;
+  deckNitroFill.style.transform = `scaleX(${nitroPct / 100})`;
 
   if (t.heldPowerUp && t.heldPowerUp !== lastHeldPowerUp) {
     haptics.powerUpPickup();
   }
   lastHeldPowerUp = t.heldPowerUp;
 
-  if (puPad && puLabel) {
-    puPad.classList.toggle('ready', t.heldPowerUp !== null);
-    puLabel.textContent = t.heldPowerUp ? `FIRE ${t.heldPowerUp.toUpperCase()}` : 'NO ITEM';
-  }
+  puPad.classList.toggle('ready', t.heldPowerUp !== null);
+  puLabel.textContent = t.heldPowerUp ? `FIRE ${t.heldPowerUp.toUpperCase()}` : 'NO ITEM';
 }
 
 net.onStatus((status) => {

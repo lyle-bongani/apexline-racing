@@ -106,8 +106,14 @@ export function stepVehiclePhysics(
   let lateralVel = car.vx * rx + car.vz * rz;
 
   // Drifting condition (NFS: No Limits style — swipe down / brake at speed enters high-speed drift)
+  const wasDrifting = car.drifting;
   const isDrifting = car.grounded && brakeInput > 0.25 && forwardVel > 20;
   car.drifting = isDrifting;
+
+  // Drift-exit mini-turbo (deterministic, uses existing boostPadTimer)
+  if (wasDrifting && !isDrifting && forwardVel > 35 && car.nitro >= 18 && car.stunTimer <= 0 && !car.finished) {
+    car.boostPadTimer = Math.max(car.boostPadTimer, 0.55);
+  }
 
   // Boost & nitro logic
   const wantsBoost = input.boost && car.nitro > 4 && car.stunTimer <= 0 && !car.finished;
@@ -208,6 +214,15 @@ export function stepVehiclePhysics(
     const yawErr = normalizeAngle(trackYaw - car.yaw);
     const assistRate = Math.max(-1.05, Math.min(1.05, yawErr * 1.6));
     car.yaw = normalizeAngle(car.yaw + assistRate * dt);
+  }
+
+  // Wrong-way / spin-out recovery when slow or facing backward
+  if (car.grounded && forwardVel < 16) {
+    const trackYaw = Math.atan2(nearest.tangentX, nearest.tangentZ);
+    const yawErr = normalizeAngle(trackYaw - car.yaw);
+    if (Math.abs(yawErr) > 2.0) {
+      car.yaw = normalizeAngle(car.yaw + Math.sign(yawErr) * 3.2 * dt);
+    }
   }
 
   const halfWidth = nearest.width * 0.5;
