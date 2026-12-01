@@ -71,6 +71,14 @@ ALLOWED_ORIGINS=https://race.yourdomain.com npm start
 
 ---
 
+## Cloud Deployment (Vercel Frontend + Render WebSocket Backend)
+
+- **Repository**: `https://github.com/lyle-bongani/apexline-racing`
+- **Backend Server (Render)**: Persistent Node.js WebSocket server (`https://apexline-racing-server.onrender.com`)
+- **Frontend (Vercel)**: Serves `/` (Desktop 3D Client) and `/controller/` (Mobile Touch Controller) built via `npm run build:vercel` with `VITE_SERVER_URL` pointing to the Render backend.
+
+---
+
 ## Verification & Development Scripts
 
 - `npm run build` — Builds `shared`, `server`, `client`, and `controller`.
