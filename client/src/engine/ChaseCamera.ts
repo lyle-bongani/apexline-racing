@@ -18,8 +18,8 @@ export class ChaseCamera {
   snapToCar(car: VehicleNetState, camera: THREE.PerspectiveCamera): void {
     const fx = Math.sin(car.yaw);
     const fz = Math.cos(car.yaw);
-    this.currentPos.set(car.x - fx * 7.5, car.y + 3.0, car.z - fz * 7.5);
-    this.currentTarget.set(car.x + fx * 8, car.y + 1.15, car.z + fz * 8);
+    this.currentPos.set(car.x - fx * 8.2, car.y + 3.25, car.z - fz * 8.2);
+    this.currentTarget.set(car.x + fx * 10.0, car.y + 1.25, car.z + fz * 10.0);
     camera.position.copy(this.currentPos);
     camera.lookAt(this.currentTarget);
   }
@@ -52,8 +52,8 @@ export class ChaseCamera {
     const fz = Math.cos(car.yaw);
     const speedRatio = Math.min(1, car.speed / 95);
 
-    const followDist = 6.4 + speedRatio * 1.4;
-    const followHeight = 2.65 + (car.grounded ? 0 : 0.7);
+    const followDist = 7.2 + speedRatio * 1.5;
+    const followHeight = 3.05 + (car.grounded ? 0 : 0.7);
 
     _desiredPos.set(
       car.x - fx * followDist,
@@ -61,9 +61,9 @@ export class ChaseCamera {
       car.z - fz * followDist
     );
     _desiredTarget.set(
-      car.x + fx * 9.5,
-      car.y + 1.15,
-      car.z + fz * 9.5
+      car.x + fx * 11.0,
+      car.y + 1.25,
+      car.z + fz * 11.0
     );
 
     const posAlpha = 1 - Math.exp(-14 * dt);

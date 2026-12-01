@@ -5,6 +5,7 @@ import type { SwipeCanvas } from './swipeCanvas.js';
 interface TrackedPointer {
   id: number;
   side: 'left' | 'right';
+  anchorX: number;
   anchorY: number;
   anchorTime: number;
   prevY: number;
@@ -14,9 +15,9 @@ interface TrackedPointer {
 export type SteerSensitivity = 'low' | 'med' | 'high';
 
 const SENSITIVITY_SCALE: Record<SteerSensitivity, number> = {
-  low: 0.65,
-  med: 1.0,
-  high: 1.35
+  low: 0.55,
+  med: 0.78,
+  high: 1.0
 };
 
 export interface TouchInputVisualState {
@@ -101,6 +102,7 @@ export class TouchInputManager {
     this.pointers.set(e.pointerId, {
       id: e.pointerId,
       side,
+      anchorX: e.clientX,
       anchorY: e.clientY,
       anchorTime: now,
       prevY: e.clientY,
@@ -121,22 +123,35 @@ export class TouchInputManager {
     const stepDy = e.clientY - ptr.prevY;
     ptr.prevY = e.clientY;
 
-    // Rolling swipe anchor: reset if paused >380ms or reversing vertical direction
-    if (now - ptr.anchorTime > 380 || (Math.abs(stepDy) > 3 && Math.sign(stepDy) !== Math.sign(e.clientY - ptr.anchorY))) {
+    // Rolling swipe anchor: reset if paused >320ms or reversing vertical direction
+    if (now - ptr.anchorTime > 320 || (Math.abs(stepDy) > 3 && Math.sign(stepDy) !== Math.sign(e.clientY - ptr.anchorY))) {
+      ptr.anchorX = e.clientX;
       ptr.anchorY = e.clientY;
       ptr.anchorTime = now;
     }
 
+    const dx = e.clientX - ptr.anchorX;
     const dy = e.clientY - ptr.anchorY;
-    if (dy <= -28 && ptr.gesture !== 'boost') {
-      ptr.gesture = 'boost';
-      this.boostPulseUntil = now + 900;
-      ptr.anchorY = e.clientY;
-      ptr.anchorTime = now;
-      haptics.boost();
-    } else if (dy >= 28 && ptr.gesture !== 'brake') {
+    const isVerticalSwipe = Math.abs(dy) > Math.abs(dx) * 1.35;
+
+    if (isVerticalSwipe && dy <= -58) {
+      if (ptr.gesture === 'brake') {
+        ptr.gesture = 'none';
+        ptr.anchorX = e.clientX;
+        ptr.anchorY = e.clientY;
+        ptr.anchorTime = now;
+      } else if (ptr.gesture !== 'boost') {
+        ptr.gesture = 'boost';
+        this.boostPulseUntil = now + 900;
+        ptr.anchorX = e.clientX;
+        ptr.anchorY = e.clientY;
+        ptr.anchorTime = now;
+        haptics.boost();
+      }
+    } else if (isVerticalSwipe && dy >= 58 && ptr.gesture !== 'brake') {
       ptr.gesture = 'brake';
       this.boostPulseUntil = 0;
+      ptr.anchorX = e.clientX;
       ptr.anchorY = e.clientY;
       ptr.anchorTime = now;
       haptics.brake();
@@ -205,7 +220,7 @@ export class TouchInputManager {
   private emitNow(force: boolean): void {
     if (!this.onInputChange) return;
     const snap = this.getSnapshot();
-    const key = `${snap.visual.steerLeft}|${snap.visual.steerRight}|${snap.visual.boosting}|${snap.visual.braking}|${snap.visual.autoGas}|${snap.input.usePowerUp}`;
+    const key = `${snap.visual.steerLeft}|${snap.visual.steerRight}|${snap.visual.boosting}|${snap.visual.braking}|${snap.visual.autoGas}|${this.sensitivity}|${snap.input.usePowerUp}`;
     if (force || key !== this.lastStateKey) {
       this.lastStateKey = key;
       this.onInputChange(snap.input, snap.visual);

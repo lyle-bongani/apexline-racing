@@ -61,20 +61,15 @@ export class TrackBuilder {
     ctx.fillStyle = this.track.theme.roadHex;
     ctx.fillRect(0, 0, 512, 512);
 
-    // Subtle longitudinal tire-wear / road sheen bands in the racing lanes
-    const leftLaneGrad = ctx.createLinearGradient(72, 0, 196, 0);
-    leftLaneGrad.addColorStop(0, 'rgba(255,255,255,0)');
-    leftLaneGrad.addColorStop(0.5, 'rgba(232,238,255,0.045)');
-    leftLaneGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = leftLaneGrad;
-    ctx.fillRect(72, 0, 124, 512);
-
-    const rightLaneGrad = ctx.createLinearGradient(316, 0, 440, 0);
-    rightLaneGrad.addColorStop(0, 'rgba(255,255,255,0)');
-    rightLaneGrad.addColorStop(0.5, 'rgba(232,238,255,0.045)');
-    rightLaneGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = rightLaneGrad;
-    ctx.fillRect(316, 0, 124, 512);
+    // Subtle longitudinal tire-wear / road sheen bands across 4 racing lanes
+    for (const laneX of [48, 152, 272, 376]) {
+      const laneGrad = ctx.createLinearGradient(laneX, 0, laneX + 88, 0);
+      laneGrad.addColorStop(0, 'rgba(255,255,255,0)');
+      laneGrad.addColorStop(0.5, 'rgba(232,238,255,0.042)');
+      laneGrad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = laneGrad;
+      ctx.fillRect(laneX, 0, 88, 512);
+    }
 
     // Fine multi-tone aggregate speckle (deterministic pseudo-random for crisp consistency)
     let seed = 1337;
@@ -102,18 +97,18 @@ export class TrackBuilder {
     ctx.fillRect(28, 0, 3, 512);
     ctx.fillRect(481, 0, 3, 512);
 
-    // Center dashed racing divider
+    // Double accent center divider for 4-lane boulevard
     ctx.fillStyle = this.track.theme.accentHex;
-    ctx.globalAlpha = 0.82;
-    ctx.fillRect(252, 24, 8, 196);
-    ctx.fillRect(252, 280, 8, 196);
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(244, 0, 5, 512);
+    ctx.fillRect(260, 0, 5, 512);
 
-    // Subtle quarter-lane speed ticks for peripheral velocity cue
-    ctx.fillStyle = 'rgba(232, 236, 248, 0.22)';
+    // Two dashed inner lane dividers at x=132 and x=376
+    ctx.fillStyle = 'rgba(232, 236, 248, 0.38)';
     ctx.globalAlpha = 1;
-    for (let y = 32; y < 512; y += 128) {
-      ctx.fillRect(132, y, 4, 48);
-      ctx.fillRect(376, y, 4, 48);
+    for (let y = 24; y < 512; y += 128) {
+      ctx.fillRect(132, y, 5, 64);
+      ctx.fillRect(376, y, 5, 64);
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -241,7 +236,7 @@ export class TrackBuilder {
   }
 
   private buildSkyDome(): void {
-    const skyGeo = this.trackGeo(new THREE.SphereGeometry(620, 24, 14));
+    const skyGeo = this.trackGeo(new THREE.SphereGeometry(820, 24, 14));
     const pos = skyGeo.getAttribute('position');
     const colors = new Float32Array(pos.count * 3);
 
@@ -320,7 +315,7 @@ export class TrackBuilder {
       })
     );
     const skyDome = new THREE.Mesh(skyGeo, skyMat);
-    skyDome.position.set(0, -20, -180);
+    skyDome.position.set(0, -20, -215);
     skyDome.castShadow = false;
     skyDome.receiveShadow = false;
     this.group.add(skyDome);
@@ -359,9 +354,9 @@ export class TrackBuilder {
     );
 
     const sunElev = kind === 'harbor' ? 58 : kind === 'canyon' ? 88 : 78;
-    const sunDist = 535;
+    const sunDist = 700;
     const sx = sunDirX * sunDist;
-    const sz = -180 + sunDirZ * sunDist;
+    const sz = -215 + sunDirZ * sunDist;
 
     const haloSprite = new THREE.Sprite(haloMat);
     haloSprite.position.set(sx, sunElev, sz);
@@ -377,7 +372,7 @@ export class TrackBuilder {
   }
 
   private buildEnvironment(): void {
-    const groundGeo = this.trackGeo(new THREE.PlaneGeometry(1200, 1200));
+    const groundGeo = this.trackGeo(new THREE.PlaneGeometry(1800, 1800));
     groundGeo.rotateX(-Math.PI / 2);
     const groundMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -387,14 +382,14 @@ export class TrackBuilder {
       })
     );
     const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.position.set(0, -0.35, -180);
+    ground.position.set(0, -0.35, -215);
     ground.castShadow = false;
     ground.receiveShadow = true;
     this.group.add(ground);
 
     // Subtle spatial reference grid for speed sensation
-    const grid = new THREE.GridHelper(960, 48, 0x2c3444, 0x1e2430);
-    grid.position.set(0, -0.25, -180);
+    const grid = new THREE.GridHelper(1500, 60, 0x2c3444, 0x1e2430);
+    grid.position.set(0, -0.25, -215);
     this.trackGeo(grid.geometry);
     if (Array.isArray(grid.material)) {
       for (const m of grid.material) this.trackMat(m);
@@ -408,7 +403,7 @@ export class TrackBuilder {
     const samples = this.track.samples;
     const n = samples.length;
     const halfW = this.track.width * 0.5;
-    const curbW = 1.35;
+    const curbW = 1.65;
 
     const roadPositions: number[] = [];
     const roadUvs: number[] = [];
@@ -623,7 +618,7 @@ export class TrackBuilder {
       const col = slot % 2 === 0 ? -1 : 1;
       const startS = this.track.length - 12 - row * 7.5;
       const sp = sampleTrackAtS(this.track, startS);
-      const lateral = col * 3.6;
+      const lateral = col * 5.2;
 
       const mesh = new THREE.Mesh(gridGeo, gridMat);
       mesh.position.set(sp.x + sp.nx * lateral, sp.y + 0.045, sp.z + sp.nz * lateral);
@@ -752,7 +747,7 @@ export class TrackBuilder {
     glowBars.castShadow = false;
 
     const dummy = new THREE.Object3D();
-    const lateralDist = halfW + 1.55;
+    const lateralDist = halfW + 2.1;
 
     let pIdx = 0;
     for (let a = 0; a < archIndices.length; a++) {
@@ -879,7 +874,7 @@ export class TrackBuilder {
     for (const i of pylonIndices) {
       const sp = samples[i];
       for (const side of [-1, 1]) {
-        const dist = halfW + 2.4;
+        const dist = halfW + 3.0;
         dummy.position.set(sp.x + sp.nx * side * dist, sp.y + 2.5, sp.z + sp.nz * side * dist);
         dummy.rotation.set(0, Math.atan2(sp.tx, sp.tz), 0);
         dummy.scale.set(1, 1, 1);

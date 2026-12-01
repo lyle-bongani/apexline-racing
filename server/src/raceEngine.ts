@@ -4,6 +4,7 @@ import {
   FIXED_DT,
   buildTrackGeometryData,
   computeBotInput,
+  computeBotSpeedScale,
   createInitialVehicleState,
   resolveCarCollisions,
   sampleTrackAtS,
@@ -226,12 +227,21 @@ export class RaceEngine {
       const allEvents: RaceEvent[] = [];
       const vehList = Array.from(race.vehicles.values());
 
+      let leaderHumanProgress: number | null = null;
+      for (const slot of room.slots) {
+        if (slot.isBot) continue;
+        const hCar = race.vehicles.get(slot.slot);
+        if (hCar && (leaderHumanProgress === null || hCar.raceProgress > leaderHumanProgress)) {
+          leaderHumanProgress = hCar.raceProgress;
+        }
+      }
+
       for (const slot of room.slots) {
         const car = race.vehicles.get(slot.slot);
         if (!car) continue;
 
         const input = slot.isBot
-          ? computeBotInput(car, race.track, race.tick)
+          ? computeBotInput(car, race.track, race.tick, leaderHumanProgress, race.elapsedMs)
           : slot.latestInput;
 
         // Power-up activation
@@ -242,13 +252,16 @@ export class RaceEngine {
           this.activatePowerUp(room, race, car, power, allEvents);
         }
 
+        const speedScale = slot.isBot ? computeBotSpeedScale(car, leaderHumanProgress) : 1.0;
+
         const res = stepVehiclePhysics(
           car,
           input,
           race.track,
           FIXED_DT,
           room.totalLaps,
-          race.elapsedMs
+          race.elapsedMs,
+          speedScale
         );
         allEvents.push(...res.events);
       }
