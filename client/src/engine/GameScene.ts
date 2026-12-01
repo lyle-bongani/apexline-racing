@@ -3,6 +3,8 @@ import {
   DEFAULT_INPUT,
   FIXED_DT,
   buildTrackGeometryData,
+  createInitialVehicleState,
+  sampleTrackAtS,
   stepVehiclePhysics,
   type ControlInput,
   type LobbyState,
@@ -49,6 +51,8 @@ export class GameScene {
   private powerUpSystem: PowerUpSystem | null = null;
   private carFactory = new CarFactory();
   private carVisuals = new Map<number, CarVisualInstance>();
+  private showroomCar: CarVisualInstance | null = null;
+  private showroomCarState: VehicleNetState | null = null;
 
   private phase: RacePhase = 'lobby';
   private localSlot = 0;
@@ -97,6 +101,7 @@ export class GameScene {
     this.perf = new PerfMonitor(this.rendererMgr.renderer);
     this.trackData = buildTrackGeometryData(this.currentTrackId);
     this.loadTrack(this.currentTrackId);
+    this.ensureShowroomCar();
     this.bindKeyboard();
     this.loop();
   }
@@ -182,12 +187,56 @@ export class GameScene {
 
     this.powerUpSystem = new PowerUpSystem(this.trackData);
     this.rendererMgr.scene.add(this.powerUpSystem.group);
+
+    this.clearShowroomCar();
+    if (this.phase === 'lobby') {
+      this.ensureShowroomCar();
+    }
   }
 
   setQuality(preset: QualityPreset): void {
     this.rendererMgr.applyQuality(preset);
     this.loadTrack(this.currentTrackId);
     this.perf.updateSessionMeta(preset, Math.max(1, this.carVisuals.size));
+  }
+
+  private ensureShowroomCar(): void {
+    if (this.phase !== 'lobby' || this.showroomCar) return;
+
+    const color =
+      this.currentTrackId === 'neon-gridway'
+        ? '#FF3B9A'
+        : this.currentTrackId === 'apex-switchback'
+          ? '#2EE8FF'
+          : '#FFB347';
+
+    const sp = sampleTrackAtS(this.trackData, this.trackData.length - 14);
+    const state = createInitialVehicleState(0, this.trackData);
+    state.x = sp.x;
+    state.y = sp.y;
+    state.z = sp.z;
+    state.yaw = Math.atan2(sp.tx, sp.tz);
+    state.pitch = sp.slope;
+    state.speed = 0;
+    state.boosting = false;
+    state.drifting = false;
+
+    const inst = this.carFactory.createCar(0, 'HERO', color);
+    inst.tagSprite.visible = false;
+    this.rendererMgr.scene.add(inst.root);
+    this.carFactory.updateVisuals(inst, state, 0.016, false);
+
+    this.showroomCar = inst;
+    this.showroomCarState = state;
+  }
+
+  private clearShowroomCar(): void {
+    if (this.showroomCar) {
+      this.rendererMgr.scene.remove(this.showroomCar.root);
+      this.showroomCar.dispose();
+      this.showroomCar = null;
+    }
+    this.showroomCarState = null;
   }
 
   syncLobby(lobby: LobbyState, localSlot: number): void {
@@ -205,12 +254,15 @@ export class GameScene {
       this.perf.stopRaceSession();
       this.lowFpsTimer = 0;
       this.clearCars();
+      this.ensureShowroomCar();
     } else if (lobby.phase === 'racing') {
+      this.clearShowroomCar();
       this.phase = 'racing';
       if (!this.perf.isRecording()) {
         this.perf.startRaceSession(this.currentTrackId, this.rendererMgr.quality, lobby.slots.length);
       }
     } else if (lobby.phase === 'countdown') {
+      this.clearShowroomCar();
       this.phase = 'countdown';
     }
   }
@@ -261,6 +313,7 @@ export class GameScene {
   }
 
   onCountdown(vehicles: VehicleNetState[], trackId: TrackId, totalLaps: number): void {
+    this.clearShowroomCar();
     if (trackId !== this.currentTrackId) {
       this.loadTrack(trackId);
     }
@@ -292,6 +345,7 @@ export class GameScene {
   }
 
   setRacingPhase(): void {
+    this.clearShowroomCar();
     this.phase = 'racing';
     this.lastFrameTime = performance.now();
     this.perf.startRaceSession(
@@ -513,7 +567,15 @@ export class GameScene {
 
     if (this.phase === 'lobby') {
       const r0 = performance.now();
-      this.chaseCam.updateOrbitalPreview(this.trackData, this.rendererMgr.camera, dt);
+      if (this.showroomCar && this.showroomCarState) {
+        this.carFactory.updateVisuals(this.showroomCar, this.showroomCarState, dt, false);
+      }
+      this.chaseCam.updateOrbitalPreview(
+        this.trackData,
+        this.rendererMgr.camera,
+        dt,
+        this.showroomCarState
+      );
       this.powerUpSystem?.syncState([], [], dt);
       this.onFrameJuice?.(dt, null, false);
       this.rendererMgr.render(dt);
@@ -752,6 +814,7 @@ export class GameScene {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.clearKeys);
     document.removeEventListener('visibilitychange', this.clearKeys);
+    this.clearShowroomCar();
     this.clearCars();
     this.trackBuilder?.dispose();
     this.powerUpSystem?.dispose();

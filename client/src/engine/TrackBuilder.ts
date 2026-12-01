@@ -593,7 +593,7 @@ export class TrackBuilder {
         ? { color: '#162536', roughness: 0.16, metalness: 0.72 }
         : kind === 'canyon'
           ? { color: '#2A231E', roughness: 0.92, metalness: 0.04 }
-          : { color: '#0D111C', roughness: 0.42, metalness: 0.32 };
+          : { color: '#070A12', roughness: 0.34, metalness: 0.38 };
 
     const groundMat = this.trackMat(new THREE.MeshStandardMaterial(groundSpec));
     const ground = new THREE.Mesh(groundGeo, groundMat);

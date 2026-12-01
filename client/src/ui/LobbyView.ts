@@ -43,6 +43,12 @@ const DEFAULT_TRACK_META: TrackCardMeta = {
   laneLabel: '4-LANE WIDE'
 };
 
+const QUALITY_LABELS: Record<QualityPreset, string> = {
+  low: 'LOW',
+  medium: 'MED',
+  high: 'HIGH'
+};
+
 const SVG_LANE_WIDTH = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" style="flex-shrink:0;"><path d="M2 2.5v11M14 2.5v11M8 2.5v2M8 11.5v2M4.5 8h7M6 6.2 4.2 8 6 9.8M10 6.2 11.8 8 10 9.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 export interface NetworkInfo {
@@ -156,153 +162,123 @@ export class LobbyView {
     }
   }
 
+  private escapeHtml(value: string): string {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  private escapeAttr(value: string): string {
+    return this.escapeHtml(value).replace(/"/g, '&quot;');
+  }
+
   render(): void {
     const lobby = this.lobby;
     const mySlot = lobby?.slots.find((s) => s.slot === this.localSlot);
     const isHost = mySlot?.isHost ?? false;
     const controllerUrl = this.getControllerUrl();
     const botCount = lobby?.slots.filter((s) => s.isBot).length ?? 0;
+    const isSecure = this.netInfo?.isTunnel || window.location.protocol === 'https:';
+    const connDotClass =
+      this.netStatus === 'connected' ? 'online' : this.netStatus === 'reconnecting' ? 'warn' : '';
+    const connText =
+      this.netStatus === 'connected'
+        ? `${this.pingMs} ms`
+        : this.netStatus === 'reconnecting'
+          ? 'Reconnecting'
+          : 'Connecting';
+    const perfSummary = this.lastPerfReport
+      ? `Last Race: ${this.lastPerfReport.avgFps} FPS (1% low ${this.lastPerfReport.onePercentLowFps})${
+          this.lastPerfReport.diagnosis[0] ? ` | ${this.lastPerfReport.diagnosis[0]}` : ''
+        }`
+      : this.lastPerfText;
 
     this.el.innerHTML = `
       <header class="topbar">
         <div class="brand-lockup interactive">
           <div class="brand-mark">${SVG_LOGO}</div>
-          <div>
+          <div class="brand-copy">
             <div class="brand-title">APEXLINE</div>
-            <div class="brand-sub">Browser Multiplayer Racing with Smartphone Touch Control</div>
+            <div class="brand-sub">STREET COMBAT RACING // PHONE SWIPE CONTROL</div>
           </div>
         </div>
+
         <div class="status-strip interactive">
           <div class="pill tabular">
-            <span id="lobby-conn-dot" class="dot ${this.netStatus === 'connected' ? 'online' : 'warn'}"></span>
-            <span id="lobby-conn-text">${this.netStatus === 'connected' ? `${this.pingMs} ms` : 'Connecting'}</span>
+            <span id="lobby-conn-dot" class="dot ${connDotClass}"></span>
+            <span id="lobby-conn-text">${connText}</span>
           </div>
           <div class="pill tabular" id="lobby-fps-text">${this.fps} FPS</div>
           <div class="segmented" role="group" aria-label="Graphics Quality">
             ${(['low', 'medium', 'high'] as QualityPreset[])
               .map(
                 (q) =>
-                  `<button class="seg-btn ${this.quality === q ? 'active' : ''}" data-quality="${q}">${q.toUpperCase()}</button>`
+                  `<button type="button" class="seg-btn ${this.quality === q ? 'active' : ''}" data-quality="${q}">${QUALITY_LABELS[q]}</button>`
               )
               .join('')}
+          </div>
+
+          <div class="room-inline-bar">
+            <div class="room-code-chip">
+              <span class="room-code-label">ROOM</span>
+              <span class="room-code-value tabular" id="room-code-display">${lobby ? lobby.roomCode : '-----'}</span>
+            </div>
+            <button id="btn-copy-code" class="btn btn-sm" type="button" title="Copy Room Code" ${lobby ? '' : 'disabled'}>
+              ${SVG_COPY} <span>Copy</span>
+            </button>
+            <div class="join-row">
+              <input id="join-code-input" class="input-code" maxlength="6" placeholder="CODE" aria-label="Room code" />
+              <button id="btn-join-room" class="btn btn-sm" type="button">Join</button>
+              <button id="btn-new-room" class="btn btn-sm" type="button">New</button>
+            </div>
           </div>
         </div>
       </header>
 
-      <main class="lobby-grid">
-        <section class="panel interactive">
-          <div class="panel-header">
-            <h2 class="panel-title">Race Lobby</h2>
-            <div class="join-row">
-              <input id="join-code-input" class="input-code" maxlength="6" placeholder="CODE" aria-label="Room code" />
-              <button id="btn-join-room" class="btn">Join Room</button>
-              <button id="btn-new-room" class="btn btn-sm">New Room</button>
-            </div>
-          </div>
+      <div class="lobby-body">
+        <div class="lobby-stage">
+          ${
+            this.lastPerfText
+              ? `<div class="perf-chip-row interactive">
+                  <span class="pill tabular perf-chip-text" title="${this.escapeAttr(this.lastPerfText)}">
+                    ${this.escapeHtml(perfSummary)}
+                  </span>
+                  <button id="btn-copy-last-perf" class="btn btn-sm" type="button">${SVG_COPY} Copy Lag Record</button>
+                </div>`
+              : ''
+          }
+        </div>
 
-          <div class="room-banner">
-            <div>
-              <div class="room-code-label">Active Room Code</div>
-              <div class="room-code-value tabular" id="room-code-display">${lobby ? lobby.roomCode : '-----'}</div>
+        <aside class="pit-rail interactive">
+          <section class="pit-section pit-pairing">
+            <div class="pit-section-head">
+              <h2 class="panel-title">Phone Controller Pairing</h2>
+              <span class="badge ${isSecure ? 'phone-ok' : ''}">
+                ${isSecure ? 'HTTPS / WSS' : 'LAN / Wi-Fi'}
+              </span>
             </div>
-            <button id="btn-copy-code" class="btn btn-sm" ${lobby ? '' : 'disabled'}>
-              ${SVG_COPY} Copy Code
-            </button>
-          </div>
 
-          <div>
-            <div class="control-label" style="margin-bottom:8px;">Select Circuit</div>
-            <div class="track-grid">
-              ${TRACK_LIST.map((t) => {
-                const selected = lobby?.trackId === t.id;
-                const meta = TRACK_META[t.id] ?? DEFAULT_TRACK_META;
-                const widthMeters = Math.round(t.width);
-                const telemetryText = `${widthMeters}m | ${meta.laneLabel}`;
-                return `
-                  <button
-                    class="track-card ${selected ? 'selected' : ''}"
-                    data-track="${t.id}"
-                    style="--track-accent:${meta.accent};"
-                    ${isHost ? '' : 'disabled'}
-                  >
-                    <span class="track-card-accent" aria-hidden="true" style="background:${meta.horizonGradient};"></span>
-                    <div
-                      class="track-card-horizon"
-                      aria-hidden="true"
-                      style="width:100%;height:5px;border-radius:999px;margin-bottom:8px;background:${meta.horizonGradient};box-shadow:0 0 10px ${meta.glow};opacity:${selected ? '1' : '0.84'};"
-                    ></div>
-                    <div class="track-card-name">${t.name}</div>
-                    <div class="track-card-sub">${t.subtitle}</div>
-                    <div
-                      class="track-card-telemetry tabular"
-                      style="display:inline-flex;align-items:center;gap:5px;margin-top:8px;padding:3px 7px;border-radius:5px;background:rgba(12,15,22,0.72);border:1px solid ${selected ? meta.accent : 'rgba(255,255,255,0.12)'};color:${selected ? '#F3F6FB' : '#B7C1D4'};font-size:10px;font-weight:700;letter-spacing:0.05em;line-height:1.2;white-space:nowrap;"
-                    >
-                      ${SVG_LANE_WIDTH}
-                      <span>${telemetryText}</span>
-                    </div>
-                  </button>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
-          <div class="controls-row">
-            <div class="control-group">
-              <span class="control-label">Laps</span>
-              <div class="segmented">
-                ${[2, 3, 5]
-                  .map(
-                    (n) =>
-                      `<button class="seg-btn ${lobby?.totalLaps === n ? 'active' : ''}" data-laps="${n}" ${isHost ? '' : 'disabled'}>${n}</button>`
-                  )
-                  .join('')}
+            <div class="qr-pairing-box">
+              <div class="qr-frame" id="qr-svg-holder">
+                ${this.qrSvgMarkup || '<span style="color:#12151C;font-size:11px;font-weight:700;">QR</span>'}
               </div>
-            </div>
-
-            <div class="control-group">
-              <button id="btn-add-bot" class="btn btn-sm" ${isHost && (lobby?.slots.length ?? 0) < 6 ? '' : 'disabled'}>
-                ${SVG_BOT} Add Bot
-              </button>
-              <button id="btn-remove-bot" class="btn btn-sm" ${isHost && botCount > 0 ? '' : 'disabled'}>
-                Remove Bot
-              </button>
-            </div>
-
-            <button id="btn-start-race" class="btn btn-primary" ${isHost ? '' : 'disabled'}>
-              ${isHost ? 'Start Race' : 'Waiting for Host'}
-            </button>
-          </div>
-        </section>
-
-        <section class="panel interactive">
-          <div class="panel-header">
-            <h2 class="panel-title">Phone Controller Pairing</h2>
-            <span class="badge ${this.netInfo?.isTunnel || window.location.protocol === 'https:' ? 'phone-ok' : ''}">
-              ${this.netInfo?.isTunnel || window.location.protocol === 'https:' ? 'Live HTTPS / WSS' : 'Same Wi-Fi / LAN'}
-            </span>
-          </div>
-
-          <div class="qr-pairing-box">
-            <div class="qr-frame" id="qr-svg-holder">
-              ${this.qrSvgMarkup || '<span style="color:#12151C;font-size:11px;font-weight:700;">QR</span>'}
-            </div>
-            <div class="qr-info">
-              <div class="qr-title">Scan with Smartphone</div>
-              <div class="qr-desc">
-                Touch left/right halves to steer, swipe up to boost, swipe down to brake or drift.
-              </div>
-              <div class="url-chip" title="${controllerUrl}">${controllerUrl || 'Connecting to room...'}</div>
-              <div style="display:flex;gap:8px;margin-top:2px;">
-                <button id="btn-copy-url" class="btn btn-sm" ${controllerUrl ? '' : 'disabled'}>
-                  ${SVG_COPY} Copy Controller Link
+              <div class="qr-info">
+                <div class="qr-title">Scan with Phone</div>
+                <div class="qr-desc">
+                  Tap left/right to steer, swipe up for Nitro, swipe down to drift.
+                </div>
+                <div class="url-chip" title="${this.escapeAttr(controllerUrl)}">${this.escapeHtml(controllerUrl || 'Connecting to room...')}</div>
+                <button id="btn-copy-url" class="btn btn-sm" type="button" ${controllerUrl ? '' : 'disabled'}>
+                  ${SVG_COPY} Copy Link
                 </button>
               </div>
             </div>
-          </div>
+          </section>
 
-          <div>
-            <div class="control-label" style="margin-bottom:8px;">
-              Starting Grid (${lobby?.slots.length ?? 0}/6 Racers)
+          <section class="pit-section pit-grid">
+            <div class="pit-section-head">
+              <h2 class="panel-title">Starting Grid (${lobby?.slots.length ?? 0}/6)</h2>
             </div>
             <div class="slots-list">
               ${(lobby?.slots ?? [])
@@ -312,7 +288,7 @@ export class LobbyView {
                     <div class="slot-row">
                       <div class="slot-left">
                         <span class="swatch" style="background:${s.color};"></span>
-                        <span class="slot-name">${s.name}${isMe ? ' (You)' : ''}</span>
+                        <span class="slot-name">${this.escapeHtml(s.name)}${isMe ? ' (You)' : ''}</span>
                       </div>
                       <div class="slot-badges">
                         ${s.isHost ? '<span class="badge host">HOST</span>' : ''}
@@ -331,22 +307,71 @@ export class LobbyView {
                 })
                 .join('')}
             </div>
-          </div>
-        </section>
-      </main>
+          </section>
+        </aside>
+      </div>
 
-      <footer class="lobby-footer">
-        <span>Desktop fallback controls: W/A/S/D or Arrow keys to drive, Space for Nitro, E or Shift for Power-Up.</span>
-        ${
-          this.lastPerfReport
-            ? `<div class="interactive" style="display:flex;align-items:center;gap:8px;">
-                <span class="pill tabular" style="padding:4px 10px;">
-                  Last Race: ${this.lastPerfReport.avgFps} FPS (1% low ${this.lastPerfReport.onePercentLowFps}) | ${this.lastPerfReport.diagnosis[0] ?? ''}
-                </span>
-                <button id="btn-copy-last-perf" class="btn btn-sm" style="height:28px;">Copy Lag Record</button>
-              </div>`
-            : '<span>Phase 1 MVP Testbed</span>'
-        }
+      <footer class="launch-dock interactive">
+        <div class="track-grid track-dock">
+          ${TRACK_LIST.map((t) => {
+            const selected = lobby?.trackId === t.id;
+            const meta = TRACK_META[t.id] ?? DEFAULT_TRACK_META;
+            const widthMeters = Math.round(t.width);
+            const telemetryText = `${widthMeters}m | ${meta.laneLabel}`;
+            return `
+              <button
+                type="button"
+                class="track-card ${selected ? 'selected' : ''}"
+                data-track="${t.id}"
+                style="--track-accent:${meta.accent};--track-glow:${meta.glow};"
+                ${isHost ? '' : 'disabled'}
+              >
+                <span class="track-card-accent" aria-hidden="true" style="background:${meta.horizonGradient};"></span>
+                <div
+                  class="track-card-horizon"
+                  aria-hidden="true"
+                  style="width:100%;height:5px;border-radius:999px;margin-bottom:8px;background:${meta.horizonGradient};box-shadow:0 0 12px ${meta.glow};opacity:${selected ? '1' : '0.84'};"
+                ></div>
+                <div class="track-card-name">${t.name}</div>
+                <div class="track-card-sub">${t.subtitle}</div>
+                <div
+                  class="track-card-telemetry tabular"
+                  style="display:inline-flex;align-items:center;gap:5px;margin-top:8px;padding:3px 7px;border-radius:5px;background:rgba(12,15,22,0.72);border:1px solid ${selected ? meta.accent : 'rgba(255,255,255,0.12)'};color:${selected ? '#F3F6FB' : '#B7C1D4'};font-size:10px;font-weight:700;letter-spacing:0.05em;line-height:1.2;white-space:nowrap;"
+                >
+                  ${SVG_LANE_WIDTH}
+                  <span>${telemetryText}</span>
+                </div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="dock-actions">
+          <div class="control-group dock-laps">
+            <span class="control-label">Laps</span>
+            <div class="segmented" role="group" aria-label="Race Laps">
+              ${[2, 3, 5]
+                .map(
+                  (n) =>
+                    `<button type="button" class="seg-btn ${lobby?.totalLaps === n ? 'active' : ''}" data-laps="${n}" ${isHost ? '' : 'disabled'}>${n}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="control-group dock-bots">
+            <button id="btn-add-bot" class="btn btn-sm" type="button" ${isHost && (lobby?.slots.length ?? 0) < 6 ? '' : 'disabled'}>
+              ${SVG_BOT} + Bot
+            </button>
+            <button id="btn-remove-bot" class="btn btn-sm" type="button" ${isHost && botCount > 0 ? '' : 'disabled'}>
+              - Bot
+            </button>
+          </div>
+
+          <button id="btn-start-race" class="btn btn-primary btn-launch" type="button" ${isHost ? '' : 'disabled'}>
+            <span>${isHost ? 'START RACE' : 'WAITING FOR HOST'}</span>
+          </button>
+        </div>
       </footer>
     `;
 
