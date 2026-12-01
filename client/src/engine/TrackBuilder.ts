@@ -1977,7 +1977,7 @@ export class TrackBuilder {
   private isSafePropSpot(px: number, pz: number, minClearance: number): boolean {
     const minSq = minClearance * minClearance;
     const samples = this.track.samples;
-    for (let i = 0; i < samples.length; i += 2) {
+    for (let i = 0; i < samples.length; i++) {
       const sp = samples[i];
       const dx = px - sp.x;
       const dz = pz - sp.z;
@@ -2013,18 +2013,25 @@ export class TrackBuilder {
       return b;
     };
 
+    const clearanceFor = (targetH: number, whRatio: number, maxScale = 1): number =>
+      halfW + 3.2 + 0.5 * Math.SQRT2 * (targetH * maxScale * whRatio);
+
     // Paddock tents & pit garages flanking Start/Finish straight
-    const tentsBatch = addBatch('/models/env/decoration-tents.glb', 6.5);
-    const garageBatch = addBatch('/models/env/building-garage.glb', 9.5);
+    const tentsBatch = addBatch('/models/env/decoration-tents.glb', 4.8);
+    const tentsClear = clearanceFor(4.8, 2.38);
+    const garageBatch = addBatch('/models/env/building-garage.glb', 6.5);
+    const garageClear = clearanceFor(6.5, 1.82);
     for (const sFrac of [0.95, 0.985, 0.02]) {
       const sp = sampleTrackAtS(this.track, sFrac * this.track.length);
       const yaw = Math.atan2(sp.tx, sp.tz);
+      const isGarage = sFrac === 0.985;
+      const minClear = isGarage ? garageClear : tentsClear;
       for (const side of [-1, 1]) {
-        const dist = halfW + 10.5;
+        const dist = minClear + 1.0;
         const px = sp.x + sp.nx * side * dist;
         const pz = sp.z + sp.nz * side * dist;
-        if (this.isSafePropSpot(px, pz, halfW + 6.5)) {
-          if (sFrac === 0.985) {
+        if (this.isSafePropSpot(px, pz, minClear)) {
+          if (isGarage) {
             garageBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
           } else {
             tentsBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
@@ -2037,16 +2044,18 @@ export class TrackBuilder {
 
     if (kind === 'gridway') {
       // Midnight Gridway: Close-in Downtown Street-Racing Skyline & Boulevard Trees
+      const maxScale = 1.3;
       const bSpecs = [
-        { batch: addBatch('/models/env/office-tower.glb', 28), clearance: halfW + 6.5 },
-        { batch: addBatch('/models/env/hotel.glb', 22), clearance: halfW + 6.0 },
-        { batch: addBatch('/models/env/shopping.glb', 16), clearance: halfW + 6.0 },
-        { batch: addBatch('/models/env/building-small-a.glb', 13), clearance: halfW + 5.5 },
-        { batch: addBatch('/models/env/building-small-b.glb', 15), clearance: halfW + 5.5 },
-        { batch: addBatch('/models/env/building-small-c.glb', 17), clearance: halfW + 5.5 },
-        { batch: addBatch('/models/env/building-small-d.glb', 14), clearance: halfW + 5.5 }
+        { batch: addBatch('/models/env/office-tower.glb', 28), clearance: clearanceFor(28, 0.61, maxScale) },
+        { batch: addBatch('/models/env/hotel.glb', 22), clearance: clearanceFor(22, 0.59, maxScale) },
+        { batch: addBatch('/models/env/shopping.glb', 8.5), clearance: clearanceFor(8.5, 3.31, maxScale) },
+        { batch: addBatch('/models/env/building-small-a.glb', 11), clearance: clearanceFor(11, 1.05, maxScale) },
+        { batch: addBatch('/models/env/building-small-b.glb', 14), clearance: clearanceFor(14, 0.61, maxScale) },
+        { batch: addBatch('/models/env/building-small-c.glb', 16), clearance: clearanceFor(16, 0.57, maxScale) },
+        { batch: addBatch('/models/env/building-small-d.glb', 11.5), clearance: clearanceFor(11.5, 1.05, maxScale) }
       ];
-      const treesBatch = addBatch('/models/env/grass-trees.glb', 7.5);
+      const treesBatch = addBatch('/models/env/grass-trees.glb', 5.5);
+      const treeClear = clearanceFor(5.5, 1.56);
 
       const count = baseCount;
       for (let i = 0; i < count; i++) {
@@ -2055,7 +2064,7 @@ export class TrackBuilder {
         const yaw = Math.atan2(sp.tx, sp.tz);
         const side = i % 2 === 0 ? 1 : -1;
         const spec = bSpecs[i % bSpecs.length];
-        const dist = halfW + 8.5 + ((i * 7) % 10.5);
+        const dist = spec.clearance + 1.0 + ((i * 7) % 10.5);
         const px = sp.x + sp.nx * side * dist;
         const pz = sp.z + sp.nz * side * dist;
         if (this.isSafePropSpot(px, pz, spec.clearance)) {
@@ -2063,19 +2072,24 @@ export class TrackBuilder {
           spec.batch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2), s));
         }
 
-        const treeDist = halfW + 4.8 + ((i * 3) % 5);
+        const treeDist = treeClear + 1.0 + ((i * 3) % 5);
         const tx = sp.x - sp.nx * side * treeDist;
         const tz = sp.z - sp.nz * side * treeDist;
-        if (this.isSafePropSpot(tx, tz, halfW + 3.8)) {
+        if (this.isSafePropSpot(tx, tz, treeClear)) {
           treesBatch.transforms.push(makeMatrix(tx, -0.35, tz, (i * 1.3) % Math.PI));
         }
       }
     } else if (kind === 'canyon') {
       // Apex Canyon: Close-In Alpine Pines, Dense Forest Clusters & Summit Wind Turbines
-      const pineBatch = addBatch('/models/env/alpine-pine.glb', 14);
-      const tallTreeBatch = addBatch('/models/env/grass-trees-tall.glb', 11.5);
-      const forestBatch = addBatch('/models/env/decoration-forest.glb', 12.5);
+      const maxScale = 1.48;
+      const pineBatch = addBatch('/models/env/alpine-pine.glb', 13);
+      const pineClear = clearanceFor(13, 0.76, maxScale);
+      const tallTreeBatch = addBatch('/models/env/grass-trees-tall.glb', 8.0);
+      const tallTreeClear = clearanceFor(8.0, 1.41, maxScale);
+      const forestBatch = addBatch('/models/env/decoration-forest.glb', 9.0);
+      const forestClear = clearanceFor(9.0, 1.88, maxScale);
       const turbineBatch = addBatch('/models/env/wind-turbine.glb', 26);
+      const turbineClear = clearanceFor(26, 0.70, 1);
 
       const count = baseCount;
       for (let i = 0; i < count; i++) {
@@ -2083,18 +2097,22 @@ export class TrackBuilder {
         const sp = samples[sIdx];
         const side = i % 2 === 0 ? 1 : -1;
         const isTurbine = i % 11 === 0;
-        const dist = isTurbine ? halfW + 14 + ((i * 7) % 10) : halfW + 4.8 + ((i * 5) % 6.7);
+        const isForest = !isTurbine && i % 3 === 0;
+        const isPine = !isTurbine && !isForest && i % 2 === 0;
+        const minClear = isTurbine ? turbineClear : isForest ? forestClear : isPine ? pineClear : tallTreeClear;
+        const offset = isTurbine ? (i * 7) % 10 : (i * 5) % 6.7;
+        const dist = minClear + 1.0 + offset;
         const px = sp.x + sp.nx * side * dist;
         const pz = sp.z + sp.nz * side * dist;
-        if (!this.isSafePropSpot(px, pz, halfW + 3.8)) continue;
+        if (!this.isSafePropSpot(px, pz, minClear)) continue;
 
         const rot = (i * 0.9) % (Math.PI * 2);
         const scale = 0.88 + ((i * 23) % 6) * 0.12;
         if (isTurbine) {
           turbineBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, rot, 1));
-        } else if (i % 3 === 0) {
+        } else if (isForest) {
           forestBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, rot, scale));
-        } else if (i % 2 === 0) {
+        } else if (isPine) {
           pineBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, rot, scale));
         } else {
           tallTreeBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, rot, scale));
@@ -2102,13 +2120,20 @@ export class TrackBuilder {
       }
     } else {
       // Sunset Harbor: Close-In Coastal Trees, Hotels, Harbor Boats & Wind Turbines
-      const turbineBatch = addBatch('/models/env/wind-turbine.glb', 27);
-      const hotelBatch = addBatch('/models/env/hotel.glb', 20);
-      const smallABatch = addBatch('/models/env/building-small-a.glb', 12);
+      const turbineBatch = addBatch('/models/env/wind-turbine.glb', 26);
+      const turbineClear = clearanceFor(26, 0.70, 1);
+      const hotelBatch = addBatch('/models/env/hotel.glb', 21);
+      const hotelClear = clearanceFor(21, 0.59, 1);
+      const smallABatch = addBatch('/models/env/building-small-a.glb', 11);
+      const smallAClear = clearanceFor(11, 1.05, 1);
       const smallCBatch = addBatch('/models/env/building-small-c.glb', 15);
-      const forestBatch = addBatch('/models/env/decoration-forest.glb', 11.5);
-      const tallTreeBatch = addBatch('/models/env/grass-trees-tall.glb', 11);
-      const boatBatch = addBatch('/models/env/harbor-boat.glb', 5.5);
+      const smallCClear = clearanceFor(15, 0.57, 1);
+      const forestBatch = addBatch('/models/env/decoration-forest.glb', 9.0);
+      const forestClear = clearanceFor(9.0, 1.88, 1);
+      const tallTreeBatch = addBatch('/models/env/grass-trees-tall.glb', 8.0);
+      const tallTreeClear = clearanceFor(8.0, 1.41, 1);
+      const boatBatch = addBatch('/models/env/harbor-boat.glb', 4.2);
+      const boatClear = clearanceFor(4.2, 2.88, 1.2);
 
       const count = baseCount;
       for (let i = 0; i < count; i++) {
@@ -2116,23 +2141,45 @@ export class TrackBuilder {
         const sp = samples[sIdx];
         const yaw = Math.atan2(sp.tx, sp.tz);
         const side = i % 2 === 0 ? 1 : -1;
-        const isBuilding = i % 5 === 0 || i % 3 === 0;
-        const dist = isBuilding ? halfW + 9.0 + ((i * 7) % 10) : halfW + 4.8 + ((i * 5) % 6.7);
+        const isTurbine = i % 10 === 0;
+        const isBoat = !isTurbine && i % 9 === 0;
+        const isHotel = !isTurbine && !isBoat && i % 5 === 0;
+        const isSmallA = !isTurbine && !isBoat && !isHotel && i % 6 === 0;
+        const isSmallC = !isTurbine && !isBoat && !isHotel && !isSmallA && i % 3 === 0;
+        const isForest = !isTurbine && !isBoat && !isHotel && !isSmallA && !isSmallC && i % 2 === 0;
+
+        const minClear = isTurbine
+          ? turbineClear
+          : isBoat
+            ? boatClear
+            : isHotel
+              ? hotelClear
+              : isSmallA
+                ? smallAClear
+                : isSmallC
+                  ? smallCClear
+                  : isForest
+                    ? forestClear
+                    : tallTreeClear;
+        const isBuilding = isHotel || isSmallA || isSmallC;
+        const offset = isBuilding ? (i * 7) % 10 : (i * 5) % 6.7;
+        const extraWaterOffset = isBoat ? 4.0 : 0;
+        const dist = minClear + 1.0 + extraWaterOffset + offset;
         const px = sp.x + sp.nx * side * dist;
         const pz = sp.z + sp.nz * side * dist;
-        if (!this.isSafePropSpot(px, pz, isBuilding ? halfW + 5.5 : halfW + 3.8)) continue;
+        if (!this.isSafePropSpot(px, pz, minClear)) continue;
 
-        if (i % 10 === 0) {
+        if (isTurbine) {
           turbineBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw, 1));
-        } else if (i % 9 === 0) {
+        } else if (isBoat) {
           boatBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + 0.4, 1.2));
-        } else if (i % 5 === 0) {
+        } else if (isHotel) {
           hotelBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
-        } else if (i % 6 === 0) {
+        } else if (isSmallA) {
           smallABatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
-        } else if (i % 3 === 0) {
+        } else if (isSmallC) {
           smallCBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
-        } else if (i % 2 === 0) {
+        } else if (isForest) {
           forestBatch.transforms.push(makeMatrix(px, -0.35, pz, (i * 1.1) % Math.PI));
         } else {
           tallTreeBatch.transforms.push(makeMatrix(px, -0.35, pz, (i * 1.7) % Math.PI));
