@@ -605,6 +605,96 @@ body {
   gap: 14px;
 }
 
+.hud-left-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.standings-ladder {
+  background: rgba(18, 22, 30, 0.88);
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ladder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: rgba(27, 32, 42, 0.52);
+  border: 1px solid transparent;
+}
+
+.ladder-row.is-self {
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.22) 0%, rgba(229, 169, 60, 0.14) 100%);
+  border-color: rgba(56, 189, 248, 0.52);
+  box-shadow: inset 2px 0 0 var(--amber);
+}
+
+.ladder-rank {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  width: 14px;
+  text-align: center;
+  color: var(--ink-muted);
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.ladder-row.is-self .ladder-rank {
+  color: var(--amber);
+}
+
+.ladder-pip {
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  background: var(--ink-muted);
+}
+
+.ladder-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ladder-row.is-self .ladder-name {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.ladder-gap {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  color: var(--ink-muted);
+  text-align: right;
+  min-width: 44px;
+  flex-shrink: 0;
+}
+
+.ladder-row.is-self .ladder-gap {
+  color: var(--cyan);
+  font-weight: 800;
+}
+
 .race-stat-card {
   background: rgba(18, 22, 30, 0.9);
   border: 1px solid var(--border-hairline);

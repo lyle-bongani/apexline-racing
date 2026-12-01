@@ -33,6 +33,7 @@ export class TrackBuilder {
     this.buildRamps();
     this.buildBoostPads();
     this.buildInstancedArches(quality);
+    this.buildCornerChevrons();
     this.buildCheckpointBeacons();
     this.buildInstancedScenery(quality);
   }
@@ -109,6 +110,142 @@ export class TrackBuilder {
     for (let y = 24; y < 512; y += 128) {
       ctx.fillRect(132, y, 5, 64);
       ctx.fillRect(376, y, 5, 64);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return this.trackTex(tex);
+  }
+
+  private createRoadRoughnessTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+
+    // Damp asphalt base (#9a9a9a..#b8b8b8)
+    ctx.fillStyle = '#a8a8a8';
+    ctx.fillRect(0, 0, 512, 512);
+
+    let seed = 4242;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // Subtle damp variation bands & micro-speckle
+    for (const laneX of [48, 152, 272, 376]) {
+      const band = ctx.createLinearGradient(laneX, 0, laneX + 88, 0);
+      band.addColorStop(0, '#b8b8b8');
+      band.addColorStop(0.5, '#9a9a9a');
+      band.addColorStop(1, '#b8b8b8');
+      ctx.globalAlpha = 0.45;
+      ctx.fillStyle = band;
+      ctx.fillRect(laneX, 0, 88, 512);
+    }
+    ctx.globalAlpha = 1;
+
+    for (let i = 0; i < 1600; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const v = Math.round(154 + rand() * 30); // #9a..#b8
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 3, 3);
+    }
+
+    // Deterministic smooth wet puddles (#141414..#2e2e2e) along the 4 racing lanes
+    const laneCenters = [88, 194, 316, 420];
+    for (let i = 0; i < 26; i++) {
+      const lane = laneCenters[i % laneCenters.length];
+      const cx = lane + (rand() - 0.5) * 44;
+      const cy = rand() * 512;
+      const rx = 20 + rand() * 26;
+      const ry = 46 + rand() * 78;
+      const core = Math.round(20 + rand() * 26); // #14..#2e
+
+      for (const offsetY of [-512, 0, 512]) {
+        ctx.save();
+        ctx.translate(cx, cy + offsetY);
+        ctx.scale(rx, ry);
+        const grad = ctx.createRadialGradient(0, 0, 0.15, 0, 0, 1);
+        grad.addColorStop(0, `rgba(${core},${core},${core},0.96)`);
+        grad.addColorStop(0.62, `rgba(${core + 10},${core + 10},${core + 10},0.82)`);
+        grad.addColorStop(1, 'rgba(168,168,168,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, 1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 4;
+    return this.trackTex(tex);
+  }
+
+  private createRoadEmissiveTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, 512, 512);
+
+    const kind = this.track.theme.sceneryKind;
+    const palette =
+      kind === 'gridway'
+        ? ['#2EE8FF', '#FF3B9A']
+        : kind === 'harbor'
+          ? ['#FFA94D', '#FF5E7E']
+          : ['#E6A15C'];
+
+    let seed = 4242;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    // Advance seed past damp micro-speckle so reflection streaks align with puddle lanes
+    for (let i = 0; i < 1600; i++) {
+      rand();
+      rand();
+      rand();
+    }
+
+    const laneCenters = [88, 194, 316, 420];
+    for (let i = 0; i < 26; i++) {
+      const lane = laneCenters[i % laneCenters.length];
+      const cx = lane + (rand() - 0.5) * 44;
+      const cy = rand() * 512;
+      const rx = 20 + rand() * 26;
+      const ry = 46 + rand() * 78;
+      rand();
+
+      const hex = palette[i % palette.length];
+      const r = parseInt(hex.slice(1, 3), 16);
+      const g = parseInt(hex.slice(3, 5), 16);
+      const b = parseInt(hex.slice(5, 7), 16);
+
+      for (const offsetY of [-512, 0, 512]) {
+        ctx.save();
+        ctx.translate(cx, cy + offsetY);
+        ctx.scale(rx * 0.55, ry * 0.92);
+        const grad = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1);
+        grad.addColorStop(0, `rgba(${r},${g},${b},0.42)`);
+        grad.addColorStop(0.55, `rgba(${r},${g},${b},0.16)`);
+        grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, 1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -340,7 +477,8 @@ export class TrackBuilder {
         map: discTex,
         transparent: true,
         depthWrite: false,
-        fog: false
+        fog: false,
+        toneMapped: false
       })
     );
     const haloMat = this.trackMat(
@@ -349,24 +487,25 @@ export class TrackBuilder {
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-        fog: false
+        fog: false,
+        toneMapped: false
       })
     );
 
-    const sunElev = kind === 'harbor' ? 58 : kind === 'canyon' ? 88 : 78;
+    const sunElev = kind === 'harbor' ? 26 : kind === 'canyon' ? 34 : 42;
     const sunDist = 700;
     const sx = sunDirX * sunDist;
     const sz = -215 + sunDirZ * sunDist;
 
     const haloSprite = new THREE.Sprite(haloMat);
     haloSprite.position.set(sx, sunElev, sz);
-    haloSprite.scale.set(220, 220, 1);
+    haloSprite.scale.set(440, 240, 1);
     haloSprite.castShadow = false;
     this.group.add(haloSprite);
 
     const discSprite = new THREE.Sprite(discMat);
     discSprite.position.set(sx, sunElev, sz);
-    discSprite.scale.set(66, 66, 1);
+    discSprite.scale.set(96, 96, 1);
     discSprite.castShadow = false;
     this.group.add(discSprite);
   }
@@ -477,14 +616,18 @@ export class TrackBuilder {
     roadGeo.computeVertexNormals();
 
     const kind = this.track.theme.sceneryKind;
-    const roadRoughness = kind === 'gridway' ? 0.36 : kind === 'harbor' ? 0.48 : 0.64;
-    const roadMetalness = kind === 'gridway' ? 0.30 : kind === 'harbor' ? 0.22 : 0.14;
+    const roadRoughness = kind === 'gridway' ? 0.62 : kind === 'harbor' ? 0.72 : 0.85;
+    const roadMetalness = kind === 'gridway' ? 0.34 : kind === 'harbor' ? 0.25 : 0.16;
 
     const roadMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: this.createAsphaltTexture(),
+        roughnessMap: this.createRoadRoughnessTexture(),
         roughness: roadRoughness,
-        metalness: roadMetalness
+        metalness: roadMetalness,
+        emissive: '#ffffff',
+        emissiveMap: this.createRoadEmissiveTexture(),
+        emissiveIntensity: kind === 'gridway' ? 0.55 : kind === 'harbor' ? 0.32 : 0.16
       })
     );
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -709,10 +852,73 @@ export class TrackBuilder {
     }
   }
 
+  private createCornerChevronTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.fillStyle = '#0D111A';
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Thin luminous Blur/NFS border strip
+    ctx.strokeStyle = this.track.theme.accentHex;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(4, 4, 248, 120);
+
+    // Bold high-contrast white chevron arrows
+    ctx.fillStyle = '#F2F6FF';
+    for (const cx of [62, 134, 206]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 26, 20);
+      ctx.lineTo(cx, 20);
+      ctx.lineTo(cx + 26, 64);
+      ctx.lineTo(cx, 108);
+      ctx.lineTo(cx - 26, 108);
+      ctx.lineTo(cx, 64);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return this.trackTex(tex);
+  }
+
+  private createArchPoolTexture(primaryHex: string, secondaryHex: string): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 256, 128);
+
+    const gradL = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    gradL.addColorStop(0, primaryHex);
+    gradL.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gradL;
+    ctx.fillRect(0, 0, 140, 128);
+
+    const gradR = ctx.createRadialGradient(192, 64, 4, 192, 64, 62);
+    gradR.addColorStop(0, secondaryHex);
+    gradR.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gradR;
+    ctx.fillRect(116, 0, 140, 128);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return this.trackTex(tex);
+  }
+
   private buildInstancedArches(quality: QualityPreset): void {
-    const step = quality === 'low' ? 20 : 12;
+    const step = quality === 'low' ? 18 : 11;
     const samples = this.track.samples;
     const halfW = this.track.width * 0.5;
+    const kind = this.track.theme.sceneryKind;
+
+    const primaryHex =
+      kind === 'gridway' ? '#2EE8FF' : kind === 'harbor' ? '#FFB347' : '#FFA94D';
+    const secondaryHex =
+      kind === 'gridway' ? '#FF3B9A' : kind === 'harbor' ? '#FF5E7E' : '#EAF6FF';
 
     const archIndices: number[] = [];
     for (let i = 0; i < samples.length; i += step) {
@@ -724,34 +930,67 @@ export class TrackBuilder {
 
     const frameMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#1b202b',
-        roughness: 0.45,
-        metalness: 0.55
+        color: '#171c26',
+        roughness: 0.42,
+        metalness: 0.62
       })
     );
-    const glowMat = this.trackMat(
+    const primaryGlowMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#1b202b',
-        emissive: this.track.theme.accentHex,
-        emissiveIntensity: 1.75,
-        roughness: 0.25
+        color: primaryHex,
+        emissive: primaryHex,
+        emissiveIntensity: 3.0,
+        roughness: 0.2,
+        toneMapped: false
+      })
+    );
+    const secondaryGlowMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: secondaryHex,
+        emissive: secondaryHex,
+        emissiveIntensity: 3.0,
+        roughness: 0.2,
+        toneMapped: false
+      })
+    );
+    const poolMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: this.createArchPoolTexture(primaryHex, secondaryHex),
+        transparent: true,
+        opacity: 0.36,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false
       })
     );
 
-    const pillarGeo = this.trackGeo(new THREE.BoxGeometry(0.46, 7.6, 0.56));
-    const beamGeo = this.trackGeo(new THREE.BoxGeometry(this.track.width + 3.6, 0.44, 0.62));
-    const glowGeo = this.trackGeo(new THREE.BoxGeometry(this.track.width + 2.4, 0.16, 0.70));
+    const spanW = this.track.width + 4.4;
+    const pillarGeo = this.trackGeo(new THREE.BoxGeometry(0.55, 8.6, 0.72));
+    const beamGeo = this.trackGeo(new THREE.BoxGeometry(spanW, 0.52, 0.78));
+    const pillarTubeGeo = this.trackGeo(new THREE.BoxGeometry(0.26, 6.2, 0.32));
+    const armTubeGeo = this.trackGeo(new THREE.BoxGeometry(spanW * 0.42, 0.26, 0.34));
+    const poolGeo = this.trackGeo(new THREE.PlaneGeometry(this.track.width + 1.5, 11));
+    poolGeo.rotateX(-Math.PI / 2);
 
     const pillars = new THREE.InstancedMesh(pillarGeo, frameMat, archIndices.length * 2);
     const beams = new THREE.InstancedMesh(beamGeo, frameMat, archIndices.length);
-    const glowBars = new THREE.InstancedMesh(glowGeo, glowMat, archIndices.length);
+    const primaryTubes = new THREE.InstancedMesh(pillarTubeGeo, primaryGlowMat, archIndices.length * 2);
+    const secondaryTubes = new THREE.InstancedMesh(pillarTubeGeo, secondaryGlowMat, archIndices.length * 2);
+    const primaryTops = new THREE.InstancedMesh(armTubeGeo, primaryGlowMat, archIndices.length);
+    const secondaryTops = new THREE.InstancedMesh(armTubeGeo, secondaryGlowMat, archIndices.length);
+    const pools = new THREE.InstancedMesh(poolGeo, poolMat, archIndices.length);
 
     pillars.castShadow = false;
     beams.castShadow = false;
-    glowBars.castShadow = false;
+    primaryTubes.castShadow = false;
+    secondaryTubes.castShadow = false;
+    primaryTops.castShadow = false;
+    secondaryTops.castShadow = false;
+    pools.castShadow = false;
 
     const dummy = new THREE.Object3D();
-    const lateralDist = halfW + 2.1;
+    const lateralDist = halfW + 2.2;
+    const tubeLateral = halfW + 1.75;
 
     let pIdx = 0;
     for (let a = 0; a < archIndices.length; a++) {
@@ -761,31 +1000,157 @@ export class TrackBuilder {
       for (const side of [-1, 1]) {
         dummy.position.set(
           sp.x + sp.nx * side * lateralDist,
-          sp.y + 3.8,
+          sp.y + 4.3,
           sp.z + sp.nz * side * lateralDist
         );
-        dummy.rotation.set(0, yaw, 0);
+        dummy.rotation.set(0, yaw, side * 0.14);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        pillars.setMatrixAt(pIdx++, dummy.matrix);
+        pillars.setMatrixAt(pIdx, dummy.matrix);
+
+        dummy.position.set(
+          sp.x + sp.nx * side * tubeLateral,
+          sp.y + 4.0,
+          sp.z + sp.nz * side * tubeLateral
+        );
+        dummy.rotation.set(0, yaw, side * 0.14);
+        dummy.updateMatrix();
+        if (side === -1) {
+          primaryTubes.setMatrixAt(a * 2, dummy.matrix);
+          dummy.position.set(
+            sp.x + sp.nx * side * (tubeLateral + 0.55),
+            sp.y + 4.1,
+            sp.z + sp.nz * side * (tubeLateral + 0.55)
+          );
+          dummy.updateMatrix();
+          secondaryTubes.setMatrixAt(a * 2, dummy.matrix);
+        } else {
+          secondaryTubes.setMatrixAt(a * 2 + 1, dummy.matrix);
+          dummy.position.set(
+            sp.x + sp.nx * side * (tubeLateral + 0.55),
+            sp.y + 4.1,
+            sp.z + sp.nz * side * (tubeLateral + 0.55)
+          );
+          dummy.updateMatrix();
+          primaryTubes.setMatrixAt(a * 2 + 1, dummy.matrix);
+        }
+        pIdx++;
       }
 
-      dummy.position.set(sp.x, sp.y + 7.45, sp.z);
+      dummy.position.set(sp.x, sp.y + 8.35, sp.z);
       dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       beams.setMatrixAt(a, dummy.matrix);
 
-      dummy.position.set(sp.x, sp.y + 7.18, sp.z);
+      // Angled twin LED roof bars (NFS Heat portal framing)
+      const topQuarter = spanW * 0.22;
+      dummy.position.set(
+        sp.x - sp.nx * topQuarter,
+        sp.y + 7.85,
+        sp.z - sp.nz * topQuarter
+      );
+      dummy.rotation.set(0, yaw, 0.16);
       dummy.updateMatrix();
-      glowBars.setMatrixAt(a, dummy.matrix);
+      primaryTops.setMatrixAt(a, dummy.matrix);
+
+      dummy.position.set(
+        sp.x + sp.nx * topQuarter,
+        sp.y + 7.85,
+        sp.z + sp.nz * topQuarter
+      );
+      dummy.rotation.set(0, yaw, -0.16);
+      dummy.updateMatrix();
+      secondaryTops.setMatrixAt(a, dummy.matrix);
+
+      // Wet road neon puddle reflection under the gate
+      dummy.position.set(sp.x, sp.y + 0.045, sp.z);
+      dummy.rotation.set(-sp.slope, yaw, 0);
+      dummy.updateMatrix();
+      pools.setMatrixAt(a, dummy.matrix);
     }
 
     pillars.instanceMatrix.needsUpdate = true;
     beams.instanceMatrix.needsUpdate = true;
-    glowBars.instanceMatrix.needsUpdate = true;
+    primaryTubes.instanceMatrix.needsUpdate = true;
+    secondaryTubes.instanceMatrix.needsUpdate = true;
+    primaryTops.instanceMatrix.needsUpdate = true;
+    secondaryTops.instanceMatrix.needsUpdate = true;
+    pools.instanceMatrix.needsUpdate = true;
 
-    this.group.add(pillars, beams, glowBars);
+    this.group.add(pillars, beams, primaryTubes, secondaryTubes, primaryTops, secondaryTops, pools);
+  }
+
+  private buildCornerChevrons(): void {
+    const samples = this.track.samples;
+    const n = samples.length;
+    const halfW = this.track.width * 0.5;
+    const placements: Array<{ sp: (typeof samples)[number]; side: number; yaw: number }> = [];
+
+    for (let i = 0; i < n; i += 2) {
+      const prev = samples[(i - 2 + n) % n];
+      const sp = samples[i];
+      const next = samples[(i + 2) % n];
+      const cross = prev.tx * next.tz - prev.tz * next.tx;
+      if (Math.abs(cross) <= 0.055) continue;
+      const side = cross > 0 ? -1 : 1;
+      const yaw = Math.atan2(sp.tx, sp.tz);
+      placements.push({ sp, side, yaw });
+    }
+    if (placements.length === 0) return;
+
+    const chevronTex = this.createCornerChevronTexture();
+    const signMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: chevronTex,
+        emissive: '#ffffff',
+        emissiveMap: chevronTex,
+        emissiveIntensity: 1.8,
+        roughness: 0.35,
+        toneMapped: false
+      })
+    );
+    const postMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#1b202b',
+        roughness: 0.55,
+        metalness: 0.45
+      })
+    );
+
+    const signGeo = this.trackGeo(new THREE.BoxGeometry(2.8, 1.45, 0.16));
+    const postGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 1.9, 0.16));
+
+    const signs = new THREE.InstancedMesh(signGeo, signMat, placements.length);
+    const posts = new THREE.InstancedMesh(postGeo, postMat, placements.length);
+    signs.castShadow = false;
+    posts.castShadow = false;
+
+    const dummy = new THREE.Object3D();
+    const lateral = halfW + 1.9;
+
+    for (let k = 0; k < placements.length; k++) {
+      const { sp, side, yaw } = placements[k];
+      const sx = sp.x + sp.nx * side * lateral;
+      const sz = sp.z + sp.nz * side * lateral;
+      const faceYaw = yaw + (side > 0 ? -0.32 : 0.32);
+
+      dummy.position.set(sx, sp.y + 1.85, sz);
+      dummy.rotation.set(0, faceYaw, 0);
+      dummy.scale.set(side < 0 ? -1 : 1, 1, 1);
+      dummy.updateMatrix();
+      signs.setMatrixAt(k, dummy.matrix);
+
+      dummy.position.set(sx, sp.y + 0.95, sz);
+      dummy.rotation.set(0, faceYaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      posts.setMatrixAt(k, dummy.matrix);
+    }
+
+    signs.instanceMatrix.needsUpdate = true;
+    posts.instanceMatrix.needsUpdate = true;
+    this.group.add(signs, posts);
   }
 
   private buildCheckpointBeacons(): void {
@@ -851,43 +1216,81 @@ export class TrackBuilder {
   }
 
   private buildInstancedScenery(quality: QualityPreset): void {
-    const step = quality === 'low' ? 8 : quality === 'medium' ? 4 : 3;
+    const step = quality === 'low' ? 6 : quality === 'medium' ? 3 : 2;
     const samples = this.track.samples;
     const halfW = this.track.width * 0.5;
+    const kind = this.track.theme.sceneryKind;
+    const lampHex =
+      kind === 'gridway' ? '#2EE8FF' : kind === 'harbor' ? '#FFC27A' : '#FFE0A3';
 
-    // 1. Trackside Light Pylons (InstancedMesh)
-    const pylonIndices: number[] = [];
+    // 1. Close-In Roadside Street Lamps (slender pole + overhanging arm + blooming lamp head)
+    const lampIndices: number[] = [];
     for (let i = 0; i < samples.length; i += step) {
-      pylonIndices.push(i);
+      lampIndices.push(i);
     }
 
-    const pylonGeo = this.trackGeo(new THREE.BoxGeometry(0.45, 5.2, 0.45));
-    const pylonMat = this.trackMat(
+    const poleGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 6.8, 0.24));
+    const armGeo = this.trackGeo(new THREE.BoxGeometry(2.4, 0.16, 0.18));
+    const headGeo = this.trackGeo(new THREE.BoxGeometry(0.95, 0.14, 0.36));
+
+    const poleMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#2c3340',
-        emissive: this.track.theme.accentHex,
-        emissiveIntensity: 0.22,
-        roughness: 0.45
+        color: '#202634',
+        roughness: 0.45,
+        metalness: 0.65
       })
     );
-    const pylons = new THREE.InstancedMesh(pylonGeo, pylonMat, pylonIndices.length * 2);
-    pylons.castShadow = false;
+    const headMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: lampHex,
+        emissive: lampHex,
+        emissiveIntensity: 3.2,
+        roughness: 0.2,
+        toneMapped: false
+      })
+    );
+
+    const totalLamps = lampIndices.length * 2;
+    const poles = new THREE.InstancedMesh(poleGeo, poleMat, totalLamps);
+    const arms = new THREE.InstancedMesh(armGeo, poleMat, totalLamps);
+    const heads = new THREE.InstancedMesh(headGeo, headMat, totalLamps);
+    poles.castShadow = false;
+    arms.castShadow = false;
+    heads.castShadow = false;
+
     const dummy = new THREE.Object3D();
+    const poleDist = halfW + 2.2;
+    const armDist = halfW + 1.15;
+    const headDist = halfW + 0.35;
 
     let pIdx = 0;
-    for (const i of pylonIndices) {
+    for (const i of lampIndices) {
       const sp = samples[i];
+      const yaw = Math.atan2(sp.tx, sp.tz);
       for (const side of [-1, 1]) {
-        const dist = halfW + 3.0;
-        dummy.position.set(sp.x + sp.nx * side * dist, sp.y + 2.5, sp.z + sp.nz * side * dist);
-        dummy.rotation.set(0, Math.atan2(sp.tx, sp.tz), 0);
+        dummy.position.set(sp.x + sp.nx * side * poleDist, sp.y + 3.4, sp.z + sp.nz * side * poleDist);
+        dummy.rotation.set(0, yaw, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        pylons.setMatrixAt(pIdx++, dummy.matrix);
+        poles.setMatrixAt(pIdx, dummy.matrix);
+
+        dummy.position.set(sp.x + sp.nx * side * armDist, sp.y + 6.72, sp.z + sp.nz * side * armDist);
+        dummy.rotation.set(0, yaw, side * -0.08);
+        dummy.updateMatrix();
+        arms.setMatrixAt(pIdx, dummy.matrix);
+
+        dummy.position.set(sp.x + sp.nx * side * headDist, sp.y + 6.62, sp.z + sp.nz * side * headDist);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.updateMatrix();
+        heads.setMatrixAt(pIdx, dummy.matrix);
+
+        pIdx++;
       }
     }
-    pylons.instanceMatrix.needsUpdate = true;
-    this.group.add(pylons);
+    poles.instanceMatrix.needsUpdate = true;
+    arms.instanceMatrix.needsUpdate = true;
+    heads.instanceMatrix.needsUpdate = true;
+    this.group.add(poles, arms, heads);
 
     // 2. Real 3D-modeled GLB world scenery (GPU-instanced per model asset)
     this.buildRealWorldScenery(quality);
@@ -908,7 +1311,6 @@ export class TrackBuilder {
   private buildRealWorldScenery(quality: QualityPreset): void {
     const samples = this.track.samples;
     const halfW = this.track.width * 0.5;
-    const densityScale = quality === 'low' ? 0.5 : quality === 'medium' ? 0.78 : 1.0;
     const kind = this.track.theme.sceneryKind;
     const dummy = new THREE.Object3D();
 
@@ -953,61 +1355,64 @@ export class TrackBuilder {
       }
     }
 
-    if (kind === 'gridway') {
-      // Midnight Gridway: Dense Downtown Street-Racing Skyline
-      const bSpecs = [
-        { batch: addBatch('/models/env/office-tower.glb', 26), clearance: halfW + 11 },
-        { batch: addBatch('/models/env/hotel.glb', 21), clearance: halfW + 10 },
-        { batch: addBatch('/models/env/shopping.glb', 15), clearance: halfW + 11 },
-        { batch: addBatch('/models/env/building-small-a.glb', 12), clearance: halfW + 9 },
-        { batch: addBatch('/models/env/building-small-b.glb', 14), clearance: halfW + 9 },
-        { batch: addBatch('/models/env/building-small-c.glb', 16), clearance: halfW + 9 },
-        { batch: addBatch('/models/env/building-small-d.glb', 13), clearance: halfW + 9 }
-      ];
-      const treesBatch = addBatch('/models/env/grass-trees.glb', 7);
+    const baseCount = quality === 'low' ? 55 : quality === 'medium' ? 95 : 120;
 
-      const count = Math.round(52 * densityScale);
+    if (kind === 'gridway') {
+      // Midnight Gridway: Close-in Downtown Street-Racing Skyline & Boulevard Trees
+      const bSpecs = [
+        { batch: addBatch('/models/env/office-tower.glb', 28), clearance: halfW + 6.5 },
+        { batch: addBatch('/models/env/hotel.glb', 22), clearance: halfW + 6.0 },
+        { batch: addBatch('/models/env/shopping.glb', 16), clearance: halfW + 6.0 },
+        { batch: addBatch('/models/env/building-small-a.glb', 13), clearance: halfW + 5.5 },
+        { batch: addBatch('/models/env/building-small-b.glb', 15), clearance: halfW + 5.5 },
+        { batch: addBatch('/models/env/building-small-c.glb', 17), clearance: halfW + 5.5 },
+        { batch: addBatch('/models/env/building-small-d.glb', 14), clearance: halfW + 5.5 }
+      ];
+      const treesBatch = addBatch('/models/env/grass-trees.glb', 7.5);
+
+      const count = baseCount;
       for (let i = 0; i < count; i++) {
         const sIdx = Math.floor(((i + 0.5) / count) * samples.length) % samples.length;
         const sp = samples[sIdx];
         const yaw = Math.atan2(sp.tx, sp.tz);
         const side = i % 2 === 0 ? 1 : -1;
         const spec = bSpecs[i % bSpecs.length];
-        const dist = halfW + 16 + ((i * 11) % 18);
+        const dist = halfW + 8.5 + ((i * 7) % 10.5);
         const px = sp.x + sp.nx * side * dist;
         const pz = sp.z + sp.nz * side * dist;
         if (this.isSafePropSpot(px, pz, spec.clearance)) {
-          const s = 0.85 + ((i * 17) % 5) * 0.1;
+          const s = 0.9 + ((i * 17) % 5) * 0.1;
           spec.batch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2), s));
         }
 
-        const treeDist = halfW + 9.5;
+        const treeDist = halfW + 4.8 + ((i * 3) % 5);
         const tx = sp.x - sp.nx * side * treeDist;
         const tz = sp.z - sp.nz * side * treeDist;
-        if (i % 2 === 0 && this.isSafePropSpot(tx, tz, halfW + 6.5)) {
+        if (this.isSafePropSpot(tx, tz, halfW + 3.8)) {
           treesBatch.transforms.push(makeMatrix(tx, -0.35, tz, (i * 1.3) % Math.PI));
         }
       }
     } else if (kind === 'canyon') {
-      // Apex Canyon: Dense Alpine Pines, Forest Clusters & Summit Wind Turbines
+      // Apex Canyon: Close-In Alpine Pines, Dense Forest Clusters & Summit Wind Turbines
       const pineBatch = addBatch('/models/env/alpine-pine.glb', 14);
-      const tallTreeBatch = addBatch('/models/env/grass-trees-tall.glb', 11);
-      const forestBatch = addBatch('/models/env/decoration-forest.glb', 12);
+      const tallTreeBatch = addBatch('/models/env/grass-trees-tall.glb', 11.5);
+      const forestBatch = addBatch('/models/env/decoration-forest.glb', 12.5);
       const turbineBatch = addBatch('/models/env/wind-turbine.glb', 26);
 
-      const count = Math.round(64 * densityScale);
+      const count = baseCount;
       for (let i = 0; i < count; i++) {
         const sIdx = Math.floor(((i + 0.3) / count) * samples.length) % samples.length;
         const sp = samples[sIdx];
         const side = i % 2 === 0 ? 1 : -1;
-        const dist = halfW + 13 + ((i * 13) % 26);
+        const isTurbine = i % 11 === 0;
+        const dist = isTurbine ? halfW + 14 + ((i * 7) % 10) : halfW + 4.8 + ((i * 5) % 6.7);
         const px = sp.x + sp.nx * side * dist;
         const pz = sp.z + sp.nz * side * dist;
-        if (!this.isSafePropSpot(px, pz, halfW + 8)) continue;
+        if (!this.isSafePropSpot(px, pz, halfW + 3.8)) continue;
 
         const rot = (i * 0.9) % (Math.PI * 2);
-        const scale = 0.85 + ((i * 23) % 6) * 0.12;
-        if (i % 9 === 0) {
+        const scale = 0.88 + ((i * 23) % 6) * 0.12;
+        if (isTurbine) {
           turbineBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, rot, 1));
         } else if (i % 3 === 0) {
           forestBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, rot, scale));
@@ -1018,37 +1423,41 @@ export class TrackBuilder {
         }
       }
     } else {
-      // Sunset Harbor: Coastal Wind Turbines, Hotels, Harbor Boats & Forest Clusters
+      // Sunset Harbor: Close-In Coastal Trees, Hotels, Harbor Boats & Wind Turbines
       const turbineBatch = addBatch('/models/env/wind-turbine.glb', 27);
       const hotelBatch = addBatch('/models/env/hotel.glb', 20);
       const smallABatch = addBatch('/models/env/building-small-a.glb', 12);
       const smallCBatch = addBatch('/models/env/building-small-c.glb', 15);
-      const forestBatch = addBatch('/models/env/decoration-forest.glb', 11);
+      const forestBatch = addBatch('/models/env/decoration-forest.glb', 11.5);
+      const tallTreeBatch = addBatch('/models/env/grass-trees-tall.glb', 11);
       const boatBatch = addBatch('/models/env/harbor-boat.glb', 5.5);
 
-      const count = Math.round(52 * densityScale);
+      const count = baseCount;
       for (let i = 0; i < count; i++) {
         const sIdx = Math.floor(((i + 0.4) / count) * samples.length) % samples.length;
         const sp = samples[sIdx];
         const yaw = Math.atan2(sp.tx, sp.tz);
         const side = i % 2 === 0 ? 1 : -1;
-        const dist = halfW + 15 + ((i * 17) % 24);
+        const isBuilding = i % 5 === 0 || i % 3 === 0;
+        const dist = isBuilding ? halfW + 9.0 + ((i * 7) % 10) : halfW + 4.8 + ((i * 5) % 6.7);
         const px = sp.x + sp.nx * side * dist;
         const pz = sp.z + sp.nz * side * dist;
-        if (!this.isSafePropSpot(px, pz, halfW + 9.5)) continue;
+        if (!this.isSafePropSpot(px, pz, isBuilding ? halfW + 5.5 : halfW + 3.8)) continue;
 
-        if (i % 8 === 0) {
+        if (i % 10 === 0) {
           turbineBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw, 1));
-        } else if (i % 7 === 0) {
+        } else if (i % 9 === 0) {
           boatBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + 0.4, 1.2));
         } else if (i % 5 === 0) {
           hotelBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
-        } else if (i % 3 === 0) {
+        } else if (i % 6 === 0) {
           smallABatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
-        } else if (i % 2 === 0) {
+        } else if (i % 3 === 0) {
           smallCBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
-        } else {
+        } else if (i % 2 === 0) {
           forestBatch.transforms.push(makeMatrix(px, -0.35, pz, (i * 1.1) % Math.PI));
+        } else {
+          tallTreeBatch.transforms.push(makeMatrix(px, -0.35, pz, (i * 1.7) % Math.PI));
         }
       }
     }

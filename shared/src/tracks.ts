@@ -187,8 +187,8 @@ export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
     ],
     theme: {
       skyHex: '#1B1733',
-      fogHex: '#3D2B3B',
-      fogDensity: 0.0021,
+      fogHex: '#52303F',
+      fogDensity: 0.0029,
       groundHex: '#1C1B24',
       roadHex: '#232632',
       curbPrimaryHex: '#F09A43',
@@ -242,8 +242,8 @@ export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
     ],
     theme: {
       skyHex: '#16263A',
-      fogHex: '#35424F',
-      fogDensity: 0.002,
+      fogHex: '#4A433D',
+      fogDensity: 0.0027,
       groundHex: '#242322',
       roadHex: '#292C34',
       curbPrimaryHex: '#C98344',
@@ -302,8 +302,8 @@ export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
     ],
     theme: {
       skyHex: '#090E1F',
-      fogHex: '#101D38',
-      fogDensity: 0.0022,
+      fogHex: '#121833',
+      fogDensity: 0.0031,
       groundHex: '#111624',
       roadHex: '#1A2130',
       curbPrimaryHex: '#38BDF8',

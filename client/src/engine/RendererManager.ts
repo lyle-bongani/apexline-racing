@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { QualityPreset } from '@apexline/shared';
 
 export class RendererManager {
@@ -15,6 +19,9 @@ export class RendererManager {
   private fpsAccum = 0;
   private resizeObserver: ResizeObserver;
   private envRT: THREE.WebGLRenderTarget;
+  private composer: EffectComposer;
+  private bloomPass: UnrealBloomPass;
+  private useBloom = true;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -56,6 +63,20 @@ export class RendererManager {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(
+        Math.max(1, Math.floor(window.innerWidth * 0.5)),
+        Math.max(1, Math.floor(window.innerHeight * 0.5))
+      ),
+      0.78,
+      0.58,
+      0.78
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+
     this.applyQuality(this.quality);
     this.resize();
 
@@ -66,12 +87,24 @@ export class RendererManager {
   applyQuality(preset: QualityPreset): void {
     this.quality = preset;
     if (preset === 'low') {
+      this.useBloom = false;
+      this.bloomPass.enabled = false;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.85));
       this.renderer.shadowMap.enabled = false;
     } else if (preset === 'medium') {
+      this.useBloom = true;
+      this.bloomPass.enabled = true;
+      this.bloomPass.strength = 0.78;
+      this.bloomPass.radius = 0.58;
+      this.bloomPass.threshold = 0.78;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
       this.renderer.shadowMap.enabled = false;
     } else {
+      this.useBloom = true;
+      this.bloomPass.enabled = true;
+      this.bloomPass.strength = 0.98;
+      this.bloomPass.radius = 0.68;
+      this.bloomPass.threshold = 0.70;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -100,6 +133,9 @@ export class RendererManager {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.composer.setSize(w, h);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
   }
 
   updateSunFollow(x: number, z: number): void {
@@ -118,11 +154,17 @@ export class RendererManager {
       this.frames = 0;
       this.fpsAccum = 0;
     }
-    this.renderer.render(this.scene, this.camera);
+    if (this.useBloom) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   dispose(): void {
     this.resizeObserver.disconnect();
+    this.bloomPass.dispose();
+    this.composer.dispose();
     this.envRT.dispose();
     this.renderer.dispose();
   }

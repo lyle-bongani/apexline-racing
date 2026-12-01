@@ -14,7 +14,7 @@ const POWERUP_COLORS: Record<PowerUpType, string> = {
   shockwave: '#E85D6C'
 };
 
-const MAX_PARTICLES = 240;
+const MAX_PARTICLES = 360;
 
 interface ParticleSlot {
   active: boolean;
@@ -58,29 +58,41 @@ interface ShockwaveEntry {
   age: number;
 }
 
+interface ExplosionEntry {
+  coreMesh: THREE.Mesh;
+  coreMat: THREE.MeshBasicMaterial;
+  shellMesh: THREE.Mesh;
+  shellMat: THREE.MeshBasicMaterial;
+  age: number;
+}
+
 export class PowerUpSystem {
   public readonly group = new THREE.Group();
 
   private nodeMeshes = new Map<number, OrbEntry>();
   private projectileMeshes = new Map<number, ProjectileEntry>();
   private shockwaveRings: ShockwaveEntry[] = [];
+  private explosions: ExplosionEntry[] = [];
   private activeProjIds = new Set<number>();
   private staleProjIds: number[] = [];
   private readonly tempLookTarget = new THREE.Vector3();
+  private readonly sparkAxisZ = new THREE.Vector3(0, 0, 1);
+  private readonly sparkDir = new THREE.Vector3();
 
   private orbGeo = new THREE.OctahedronGeometry(0.88, 0);
   private torusGeo = new THREE.TorusGeometry(1.38, 0.09, 10, 28);
-  private beamGeo = new THREE.CylinderGeometry(0.42, 0.85, 9.5, 16, 1, true);
+  private beamGeo = new THREE.CylinderGeometry(0.42, 0.85, 7.5, 16, 1, true);
   private projGeo = new THREE.SphereGeometry(0.42, 10, 10);
   private projHaloGeo = new THREE.SphereGeometry(0.74, 10, 10);
   private projTailGeo = new THREE.ConeGeometry(0.56, 3.4, 10, 1, true);
-  private projMat = new THREE.MeshBasicMaterial({ color: '#E8FAFF' });
+  private projMat = new THREE.MeshBasicMaterial({ color: '#E8FAFF', toneMapped: false });
   private projHaloMat = new THREE.MeshBasicMaterial({
     color: '#38BDF8',
     transparent: true,
     opacity: 0.45,
     blending: THREE.AdditiveBlending,
-    depthWrite: false
+    depthWrite: false,
+    toneMapped: false
   });
   private projTailMat = new THREE.MeshBasicMaterial({
     color: '#38BDF8',
@@ -88,15 +100,17 @@ export class PowerUpSystem {
     opacity: 0.55,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-    side: THREE.DoubleSide
+    side: THREE.DoubleSide,
+    toneMapped: false
   });
   private ringGeo = new THREE.RingGeometry(1.2, 2.2, 28);
   private innerRingGeo = new THREE.RingGeometry(0.65, 1.35, 28);
+  private explosionGeo = new THREE.SphereGeometry(1, 16, 12);
   private materials: THREE.Material[] = [];
 
   // Pooled particles via single InstancedMesh (zero GC)
-  private particleGeo = new THREE.BoxGeometry(0.32, 0.32, 0.32);
-  private particleMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+  private particleGeo = new THREE.BoxGeometry(0.16, 0.16, 1.35);
+  private particleMat = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false });
   private particleInstanced: THREE.InstancedMesh;
   private particles: ParticleSlot[] = [];
   private particleCursor = 0;
@@ -116,25 +130,27 @@ export class PowerUpSystem {
       const coreMat = new THREE.MeshStandardMaterial({
         color: POWERUP_COLORS[t],
         emissive: POWERUP_COLORS[t],
-        emissiveIntensity: 1.05,
+        emissiveIntensity: 2.6,
         roughness: 0.22,
         metalness: 0.45
       });
       const ringMat = new THREE.MeshStandardMaterial({
         color: POWERUP_COLORS[t],
         emissive: POWERUP_COLORS[t],
-        emissiveIntensity: 1.35,
+        emissiveIntensity: 2.6,
         roughness: 0.15,
         metalness: 0.25,
         transparent: true,
-        opacity: 0.88
+        opacity: 0.88,
+        toneMapped: false
       });
       const beamMat = new THREE.MeshBasicMaterial({
         color: POWERUP_COLORS[t],
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.30,
         blending: THREE.AdditiveBlending,
-        depthWrite: false
+        depthWrite: false,
+        toneMapped: false
       });
       this.materials.push(coreMat, ringMat, beamMat);
       coreMatByType.set(t, coreMat);
@@ -155,7 +171,7 @@ export class PowerUpSystem {
       ring.rotation.x = Math.PI * 0.32;
 
       const beam = new THREE.Mesh(this.beamGeo, beamMatByType.get(sp.type)!);
-      beam.position.y = 3.5;
+      beam.position.y = 2.5;
 
       beaconGroup.add(core, ring, beam);
       this.group.add(beaconGroup);
@@ -230,7 +246,8 @@ export class PowerUpSystem {
       opacity: 0.9,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     });
     const outerMesh = new THREE.Mesh(this.ringGeo, outerMat);
     outerMesh.position.set(x, y + 0.35, z);
@@ -241,7 +258,8 @@ export class PowerUpSystem {
       opacity: 0.95,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     });
     const innerMesh = new THREE.Mesh(this.innerRingGeo, innerMat);
     innerMesh.position.set(x, y + 0.42, z);
@@ -265,6 +283,57 @@ export class PowerUpSystem {
         color,
         0.42 + Math.random() * 0.18,
         0.9 + Math.random() * 0.45
+      );
+    }
+  }
+
+  spawnExplosion(x: number, y: number, z: number, colorHex = '#FF3B9A'): void {
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: '#FFF6E0',
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    });
+    const coreMesh = new THREE.Mesh(this.explosionGeo, coreMat);
+    coreMesh.position.set(x, y + 0.45, z);
+    coreMesh.scale.setScalar(1.4 * 0.68);
+
+    const shellMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    });
+    const shellMesh = new THREE.Mesh(this.explosionGeo, shellMat);
+    shellMesh.position.set(x, y + 0.45, z);
+    shellMesh.scale.setScalar(1.4);
+
+    this.group.add(coreMesh, shellMesh);
+    this.explosions.push({ coreMesh, coreMat, shellMesh, shellMat, age: 0 });
+
+    this.spawnShockwaveRing(x, y, z);
+
+    const sparkCount = 44;
+    for (let i = 0; i < sparkCount; i++) {
+      const azimuth = (i / sparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const elev = 0.15 + Math.random() * 0.95;
+      const cosElev = Math.cos(elev);
+      const speed = 16 + Math.random() * 22;
+      const sparkColor = i % 2 === 0 ? colorHex : '#FFE4B8';
+      this.spawnParticle(
+        x + Math.cos(azimuth) * 0.5,
+        y + 0.5,
+        z + Math.sin(azimuth) * 0.5,
+        Math.cos(azimuth) * cosElev * speed,
+        Math.sin(elev) * speed + 2.5,
+        Math.sin(azimuth) * cosElev * speed,
+        sparkColor,
+        0.42 + Math.random() * 0.24,
+        0.95 + Math.random() * 0.55
       );
     }
   }

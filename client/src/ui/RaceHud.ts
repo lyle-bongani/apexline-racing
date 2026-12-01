@@ -22,6 +22,26 @@ const SPEED_ARC_LEN = 276.46;
 const RPM_ARC_LEN = 226.19;
 const MAX_GAUGE_KMH = 360;
 const NITRO_SEGMENT_COUNT = 10;
+const LADDER_MAX_ROWS = 6;
+
+interface LadderRowRef {
+  rowEl: HTMLDivElement;
+  rankEl: HTMLSpanElement;
+  pipEl: HTMLSpanElement;
+  nameEl: HTMLSpanElement;
+  gapEl: HTMLSpanElement;
+  lastVisible: boolean;
+  lastRankText: string;
+  lastColor: string;
+  lastName: string;
+  lastGapText: string;
+  lastIsSelf: boolean;
+}
+
+function compareCarsByRank(a: VehicleNetState, b: VehicleNetState): number {
+  if (a.rank !== b.rank) return a.rank - b.rank;
+  return b.raceProgress - a.raceProgress;
+}
 
 const GEAR_BANDS: ReadonlyArray<readonly [number, number]> = [
   [0, 58],
@@ -88,6 +108,11 @@ export class RaceHud {
   private startHeadingRad = 0;
   private readonly carTrackers = new Map<number, { x: number; z: number; angle: number }>();
   private readonly slotColors = new Map<number, string>();
+  private readonly slotNames = new Map<number, string>();
+  private readonly sortedStandings: VehicleNetState[] = [];
+  private ladderEl!: HTMLDivElement;
+  private readonly ladderRows: LadderRowRef[] = [];
+  private lastLadderVisible = false;
 
   // Cached DOM refs for zero-thrash updates
   private rankNumEl!: HTMLElement;
@@ -172,21 +197,24 @@ export class RaceHud {
     this.el.innerHTML = `
       <div class="hud-top">
         <div class="hud-top-left">
-          <div class="race-stat-card">
-            <div class="stat-block">
-              <span class="stat-label">Position</span>
-              <span class="stat-val tabular"><span id="hud-rank-num">1</span><span class="stat-sub" id="hud-rank-sub">/1</span></span>
+          <div class="hud-left-stack">
+            <div class="race-stat-card">
+              <div class="stat-block">
+                <span class="stat-label">Position</span>
+                <span class="stat-val tabular"><span id="hud-rank-num">1</span><span class="stat-sub" id="hud-rank-sub">/1</span></span>
+              </div>
+              <div class="stat-divider" aria-hidden="true"></div>
+              <div class="stat-block">
+                <span class="stat-label">Lap</span>
+                <span class="stat-val tabular"><span id="hud-lap-num">1</span><span class="stat-sub" id="hud-lap-sub">/3</span></span>
+              </div>
+              <div class="stat-divider" aria-hidden="true"></div>
+              <div class="stat-block">
+                <span class="stat-label">Time</span>
+                <span class="stat-val stat-time tabular" id="hud-timer">00:00.0</span>
+              </div>
             </div>
-            <div class="stat-divider" aria-hidden="true"></div>
-            <div class="stat-block">
-              <span class="stat-label">Lap</span>
-              <span class="stat-val tabular"><span id="hud-lap-num">1</span><span class="stat-sub" id="hud-lap-sub">/3</span></span>
-            </div>
-            <div class="stat-divider" aria-hidden="true"></div>
-            <div class="stat-block">
-              <span class="stat-label">Time</span>
-              <span class="stat-val stat-time tabular" id="hud-timer">00:00.0</span>
-            </div>
+            <div class="standings-ladder" id="hud-standings-ladder" style="display:none;"></div>
           </div>
           <div class="minimap-box">
             <canvas id="hud-minimap" class="minimap-canvas" width="120" height="120"></canvas>
@@ -310,6 +338,45 @@ export class RaceHud {
     this.perfBodyEl = this.el.querySelector('#perf-metrics-grid') as HTMLDivElement;
     this.perfDiagEl = this.el.querySelector('#perf-diag-text') as HTMLDivElement;
     this.perfCopyBtn = this.el.querySelector('#perf-copy-btn') as HTMLButtonElement;
+    this.ladderEl = this.el.querySelector('#hud-standings-ladder') as HTMLDivElement;
+
+    for (let i = 0; i < LADDER_MAX_ROWS; i++) {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'ladder-row';
+      rowEl.style.display = 'none';
+
+      const rankEl = document.createElement('span');
+      rankEl.className = 'ladder-rank tabular';
+
+      const pipEl = document.createElement('span');
+      pipEl.className = 'ladder-pip';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'ladder-name';
+
+      const gapEl = document.createElement('span');
+      gapEl.className = 'ladder-gap tabular';
+
+      rowEl.appendChild(rankEl);
+      rowEl.appendChild(pipEl);
+      rowEl.appendChild(nameEl);
+      rowEl.appendChild(gapEl);
+      this.ladderEl.appendChild(rowEl);
+
+      this.ladderRows.push({
+        rowEl,
+        rankEl,
+        pipEl,
+        nameEl,
+        gapEl,
+        lastVisible: false,
+        lastRankText: '',
+        lastColor: '',
+        lastName: '',
+        lastGapText: '',
+        lastIsSelf: false
+      });
+    }
 
     this.perfBtnEl.onclick = () => {
       this.perfOpen = !this.perfOpen;
@@ -378,8 +445,10 @@ export class RaceHud {
     this.localSlot = localSlot;
     this.isHost = lobby.slots.find((s) => s.slot === localSlot)?.isHost ?? false;
     this.slotColors.clear();
+    this.slotNames.clear();
     for (const s of lobby.slots) {
       this.slotColors.set(s.slot, s.color);
+      this.slotNames.set(s.slot, s.name);
     }
     this.carTrackers.clear();
     this.clearCenterOverlay();
@@ -616,7 +685,83 @@ export class RaceHud {
         : 'Auto-Drive ON | Steer: A/D or Arrows | Nitro: Space | Drift: S/Down | Item: E';
     }
 
+    this.updateStandingsLadder(car, allCars);
     this.drawMinimap(track, allCars, car.slot);
+  }
+
+  private updateStandingsLadder(localCar: VehicleNetState, allCars: VehicleNetState[]): void {
+    const count = allCars.length;
+    if (count === 0) {
+      if (this.lastLadderVisible) {
+        this.lastLadderVisible = false;
+        this.ladderEl.style.display = 'none';
+      }
+      return;
+    }
+
+    if (!this.lastLadderVisible) {
+      this.lastLadderVisible = true;
+      this.ladderEl.style.display = 'flex';
+    }
+
+    this.sortedStandings.length = 0;
+    for (let i = 0; i < count; i++) {
+      this.sortedStandings.push(allCars[i]);
+    }
+    this.sortedStandings.sort(compareCarsByRank);
+
+    const visibleCount = count < LADDER_MAX_ROWS ? count : LADDER_MAX_ROWS;
+    for (let i = 0; i < LADDER_MAX_ROWS; i++) {
+      const row = this.ladderRows[i];
+      if (i >= visibleCount) {
+        if (row.lastVisible) {
+          row.lastVisible = false;
+          row.rowEl.style.display = 'none';
+        }
+        continue;
+      }
+
+      if (!row.lastVisible) {
+        row.lastVisible = true;
+        row.rowEl.style.display = 'flex';
+      }
+
+      const v = this.sortedStandings[i];
+      const isSelf = v.slot === localCar.slot;
+      const rankText = String(v.rank > 0 ? v.rank : i + 1);
+      const color = this.slotColors.get(v.slot) ?? '#A6ABB8';
+      const name = this.slotNames.get(v.slot) ?? `Player ${v.slot + 1}`;
+
+      let gapText: string;
+      if (isSelf) {
+        gapText = 'YOU';
+      } else {
+        const rawDelta = v.raceProgress - localCar.raceProgress;
+        const deltaMeters = Number.isFinite(rawDelta) ? Math.round(rawDelta) : 0;
+        gapText = deltaMeters > 0 ? `+${deltaMeters}m` : `${deltaMeters}m`;
+      }
+
+      if (isSelf !== row.lastIsSelf) {
+        row.lastIsSelf = isSelf;
+        row.rowEl.classList.toggle('is-self', isSelf);
+      }
+      if (rankText !== row.lastRankText) {
+        row.lastRankText = rankText;
+        row.rankEl.textContent = rankText;
+      }
+      if (color !== row.lastColor) {
+        row.lastColor = color;
+        row.pipEl.style.backgroundColor = color;
+      }
+      if (name !== row.lastName) {
+        row.lastName = name;
+        row.nameEl.textContent = name;
+      }
+      if (gapText !== row.lastGapText) {
+        row.lastGapText = gapText;
+        row.gapEl.textContent = gapText;
+      }
+    }
   }
 
   private updateSpeedGauge(kmh: number): void {

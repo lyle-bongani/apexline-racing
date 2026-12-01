@@ -388,12 +388,47 @@ export class GameScene {
   }
 
   onRaceEvent(ev: RaceEvent): void {
-    if (ev.type === 'shockwave' && ev.x !== undefined && ev.y !== undefined && ev.z !== undefined) {
-      this.powerUpSystem?.spawnShockwaveRing(ev.x, ev.y, ev.z);
-      this.chaseCam.triggerShake(0.65);
-    }
-    if ((ev.type === 'emp_hit' || ev.type === 'ramp_launch') && ev.slot === this.localSlot) {
-      this.chaseCam.triggerShake(ev.type === 'emp_hit' ? 0.85 : 0.28);
+    if (ev.type === 'shockwave') {
+      if (ev.x !== undefined && ev.y !== undefined && ev.z !== undefined) {
+        this.powerUpSystem?.spawnShockwaveRing(ev.x, ev.y, ev.z);
+        this.powerUpSystem?.spawnExplosion(ev.x, ev.y, ev.z, '#FF3B9A');
+      }
+      this.chaseCam.triggerShake(0.85);
+    } else if (ev.type === 'emp_hit') {
+      if (ev.x !== undefined && ev.y !== undefined && ev.z !== undefined) {
+        this.powerUpSystem?.spawnExplosion(ev.x, ev.y, ev.z, '#2EE8FF');
+      }
+      if (ev.slot === this.localSlot) {
+        this.chaseCam.triggerShake(0.95);
+      }
+    } else if (ev.type === 'shield_block') {
+      if (ev.x !== undefined && ev.y !== undefined && ev.z !== undefined) {
+        this.powerUpSystem?.spawnExplosion(ev.x, ev.y, ev.z, '#34D399');
+      }
+    } else if (ev.type === 'powerup_pickup') {
+      if (ev.x !== undefined && ev.y !== undefined && ev.z !== undefined && this.powerUpSystem) {
+        let color = '#FFB347';
+        if (ev.powerUp === 'emp') color = '#2EE8FF';
+        else if (ev.powerUp === 'shield') color = '#34D399';
+        else if (ev.powerUp === 'shockwave') color = '#FF3B9A';
+        for (let i = 0; i < 12; i++) {
+          const ang = (i / 12) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+          const spd = 6 + Math.random() * 6;
+          this.powerUpSystem.spawnParticle(
+            ev.x,
+            ev.y + 0.6,
+            ev.z,
+            Math.cos(ang) * spd,
+            3.5 + Math.random() * 4.5,
+            Math.sin(ang) * spd,
+            color,
+            0.35 + Math.random() * 0.15,
+            0.95
+          );
+        }
+      }
+    } else if (ev.type === 'ramp_launch' && ev.slot === this.localSlot) {
+      this.chaseCam.triggerShake(0.30);
     }
   }
 
@@ -557,31 +592,51 @@ export class GameScene {
         const braking = slot === this.localSlot ? activeInput.brake > 0.2 : drawState.drifting;
         this.carFactory.updateVisuals(inst, drawState, dt, braking);
 
-        if (this.powerUpSystem && drawState.boosting && Math.random() < 0.65) {
+        if (this.powerUpSystem && drawState.boosting && Math.random() < 0.7) {
           const fx = Math.sin(drawState.yaw);
           const fz = Math.cos(drawState.yaw);
+          const rx = fz;
+          const rz = -fx;
+          const side = Math.random() < 0.5 ? -0.42 : 0.42;
+          const sparkSpeed = 10 + Math.random() * 4;
+          const sparkColor = Math.random() < 0.65 ? '#2EE8FF' : '#FFB347';
           this.powerUpSystem.spawnParticle(
-            drawState.x - fx * 2.4 + (Math.random() - 0.5) * 0.7,
-            drawState.y + 0.45,
-            drawState.z - fz * 2.4 + (Math.random() - 0.5) * 0.7,
-            -fx * 8,
-            1.2,
-            -fz * 8,
-            '#38BDF8',
-            0.28,
-            0.85
+            drawState.x - fx * 2.4 + rx * side + (Math.random() - 0.5) * 0.25,
+            drawState.y + 0.42,
+            drawState.z - fz * 2.4 + rz * side + (Math.random() - 0.5) * 0.25,
+            -fx * sparkSpeed + (Math.random() - 0.5) * 1.4,
+            0.8 + Math.random() * 1.2,
+            -fz * sparkSpeed + (Math.random() - 0.5) * 1.4,
+            sparkColor,
+            0.22 + Math.random() * 0.1,
+            0.78
           );
-        } else if (this.powerUpSystem && drawState.drifting && Math.random() < 0.5) {
+        } else if (this.powerUpSystem && drawState.drifting && Math.random() < 0.55) {
+          const fx = Math.sin(drawState.yaw);
+          const fz = Math.cos(drawState.yaw);
+          const rearX = drawState.x - fx * 1.45 + (Math.random() - 0.5) * 1.4;
+          const rearZ = drawState.z - fz * 1.45 + (Math.random() - 0.5) * 1.4;
           this.powerUpSystem.spawnParticle(
-            drawState.x + (Math.random() - 0.5) * 1.4,
+            rearX,
             drawState.y + 0.2,
-            drawState.z + (Math.random() - 0.5) * 1.4,
+            rearZ,
             (Math.random() - 0.5) * 3,
             1.8,
             (Math.random() - 0.5) * 3,
-            '#A6ABB8',
+            '#B6C0D4',
             0.4,
             1.1
+          );
+          this.powerUpSystem.spawnParticle(
+            rearX,
+            drawState.y + 0.18,
+            rearZ,
+            -fx * (5 + Math.random() * 4) + (Math.random() - 0.5) * 3.2,
+            1.6 + Math.random() * 2.2,
+            -fz * (5 + Math.random() * 4) + (Math.random() - 0.5) * 3.2,
+            '#FFB347',
+            0.22 + Math.random() * 0.08,
+            0.62
           );
         }
       }

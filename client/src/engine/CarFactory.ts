@@ -13,6 +13,8 @@ const tempUnderglowColor = new THREE.Color();
 const prevCarSpeeds = new WeakMap<CarVisualInstance, number>();
 const baseUnderglowColors = new WeakMap<THREE.MeshBasicMaterial, THREE.Color>();
 
+export type PowerUpBadgeKind = 'nitro' | 'emp' | 'shield' | 'shockwave';
+
 export interface CarVisualInstance {
   root: THREE.Group;
   bodyGroup: THREE.Group;
@@ -24,6 +26,7 @@ export interface CarVisualInstance {
   underglowMat?: THREE.MeshBasicMaterial;
   shieldMesh: THREE.Mesh;
   tagSprite: THREE.Sprite;
+  powerUpBadgeSprite?: THREE.Sprite;
   modelFrontWheels?: THREE.Object3D[];
   modelAllWheels?: THREE.Object3D[];
   dispose: () => void;
@@ -113,6 +116,154 @@ function createUnderglowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createPowerUpBadgeTexture(kind: PowerUpBadgeKind): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 128, 128);
+
+  const palettes: Record<PowerUpBadgeKind, { primary: string; core: string; glow: string; glowZero: string }> = {
+    nitro: {
+      primary: '#FFB347',
+      core: '#FFF3D6',
+      glow: 'rgba(255, 179, 71, 0.52)',
+      glowZero: 'rgba(255, 179, 71, 0)'
+    },
+    emp: {
+      primary: '#2EE8FF',
+      core: '#E4FCFF',
+      glow: 'rgba(46, 232, 255, 0.52)',
+      glowZero: 'rgba(46, 232, 255, 0)'
+    },
+    shield: {
+      primary: '#34D399',
+      core: '#D1FAE5',
+      glow: 'rgba(52, 211, 153, 0.50)',
+      glowZero: 'rgba(52, 211, 153, 0)'
+    },
+    shockwave: {
+      primary: '#FF3B9A',
+      core: '#FFD6EB',
+      glow: 'rgba(255, 59, 154, 0.52)',
+      glowZero: 'rgba(255, 59, 154, 0)'
+    }
+  };
+  const palette = palettes[kind];
+
+  const aura = ctx.createRadialGradient(64, 64, 6, 64, 64, 58);
+  aura.addColorStop(0, palette.glow);
+  aura.addColorStop(0.65, palette.glowZero);
+  aura.addColorStop(1, palette.glowZero);
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(64, 64, 58, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.strokeStyle = palette.primary;
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(64, 64, 48, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = palette.primary;
+  ctx.shadowBlur = 14;
+
+  if (kind === 'nitro') {
+    const drawChevron = (cy: number, stroke: string, width: number) => {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(36, cy + 16);
+      ctx.lineTo(64, cy - 12);
+      ctx.lineTo(92, cy + 16);
+      ctx.stroke();
+    };
+    drawChevron(50, palette.primary, 10);
+    drawChevron(76, palette.primary, 10);
+    ctx.shadowBlur = 0;
+    drawChevron(50, palette.core, 3.5);
+    drawChevron(76, palette.core, 3.5);
+  } else if (kind === 'emp') {
+    const traceBolt = () => {
+      ctx.beginPath();
+      ctx.moveTo(72, 24);
+      ctx.lineTo(40, 68);
+      ctx.lineTo(62, 68);
+      ctx.lineTo(52, 104);
+      ctx.lineTo(88, 56);
+      ctx.lineTo(66, 56);
+      ctx.closePath();
+    };
+    ctx.fillStyle = palette.primary;
+    traceBolt();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = palette.core;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  } else if (kind === 'shield') {
+    const traceHex = (r: number) => {
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 3;
+        const x = 64 + Math.cos(a) * r;
+        const y = 64 + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    };
+    traceHex(33);
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.22)';
+    ctx.fill();
+    ctx.strokeStyle = palette.primary;
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    traceHex(21);
+    ctx.strokeStyle = palette.core;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = palette.primary;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(64, 64, 34, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const r0 = i % 2 === 0 ? 12 : 16;
+      const r1 = i % 2 === 0 ? 44 : 28;
+      ctx.beginPath();
+      ctx.moveTo(64 + Math.cos(a) * r0, 64 + Math.sin(a) * r0);
+      ctx.lineTo(64 + Math.cos(a) * r1, 64 + Math.sin(a) * r1);
+      ctx.stroke();
+    }
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = palette.core;
+    ctx.beginPath();
+    ctx.arc(64, 64, 9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export class CarFactory {
   private sharedWheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.34, 16);
   private sharedWheelMat = new THREE.MeshStandardMaterial({
@@ -126,10 +277,23 @@ export class CarFactory {
     roughness: 0.26,
     metalness: 0.85
   });
+  private powerUpBadgeTextures: Record<PowerUpBadgeKind, THREE.CanvasTexture> | null = null;
 
   constructor() {
     this.sharedWheelGeo.rotateZ(Math.PI / 2);
     this.sharedRimGeo.rotateZ(Math.PI / 2);
+  }
+
+  private getPowerUpBadgeTextures(): Record<PowerUpBadgeKind, THREE.CanvasTexture> {
+    if (!this.powerUpBadgeTextures) {
+      this.powerUpBadgeTextures = {
+        nitro: createPowerUpBadgeTexture('nitro'),
+        emp: createPowerUpBadgeTexture('emp'),
+        shield: createPowerUpBadgeTexture('shield'),
+        shockwave: createPowerUpBadgeTexture('shockwave')
+      };
+    }
+    return this.powerUpBadgeTextures;
   }
 
   createCar(slot: number, label: string, colorHex: string): CarVisualInstance {
@@ -177,9 +341,10 @@ export class CarFactory {
     const tailLightMat = new THREE.MeshStandardMaterial({
       color: '#FF3B5C',
       emissive: '#FF2A4D',
-      emissiveIntensity: 0.9,
+      emissiveIntensity: 1.3,
       roughness: 0.18,
-      metalness: 0.25
+      metalness: 0.25,
+      toneMapped: false
     });
     const headLightMat = new THREE.MeshStandardMaterial({
       color: '#F1F5FF',
@@ -191,14 +356,16 @@ export class CarFactory {
       transparent: true,
       opacity: 0.78,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     });
     const innerFlameMat = new THREE.MeshBasicMaterial({
       color: '#FFFFFF',
       transparent: true,
       opacity: 0.96,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     });
     const underglowTex = createUnderglowTexture();
     disposablesTex.push(underglowTex);
@@ -208,7 +375,8 @@ export class CarFactory {
       transparent: true,
       opacity: 0.18,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     });
     baseUnderglowColors.set(underglowMat, new THREE.Color(colorHex));
     const shieldMat = new THREE.MeshBasicMaterial({
