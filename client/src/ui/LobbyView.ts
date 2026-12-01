@@ -5,6 +5,7 @@ import {
   type QualityPreset,
   type TrackId
 } from '@apexline/shared';
+import type { PerfReport } from '../engine/PerfMonitor.js';
 import { SVG_BOT, SVG_COPY, SVG_DESKTOP, SVG_LOGO, SVG_PHONE } from './icons.js';
 
 const TRACK_ACCENTS: Record<TrackId, string> = {
@@ -43,10 +44,18 @@ export class LobbyView {
   private netInfo: NetworkInfo | null = null;
   private lastQrUrl = '';
   private qrSvgMarkup = '';
+  private lastPerfReport: PerfReport | null = null;
+  private lastPerfText = '';
 
   constructor(private callbacks: LobbyCallbacks) {
     this.el = document.createElement('div');
     this.el.className = 'lobby-shell';
+    this.render();
+  }
+
+  setLastPerfReport(report: PerfReport | null, text: string): void {
+    this.lastPerfReport = report;
+    this.lastPerfText = text;
     this.render();
   }
 
@@ -283,7 +292,16 @@ export class LobbyView {
 
       <footer class="lobby-footer">
         <span>Desktop fallback controls: W/A/S/D or Arrow keys to drive, Space for Nitro, E or Shift for Power-Up.</span>
-        <span>Phase 1 MVP Testbed</span>
+        ${
+          this.lastPerfReport
+            ? `<div class="interactive" style="display:flex;align-items:center;gap:8px;">
+                <span class="pill tabular" style="padding:4px 10px;">
+                  Last Race: ${this.lastPerfReport.avgFps} FPS (1% low ${this.lastPerfReport.onePercentLowFps}) | ${this.lastPerfReport.diagnosis[0] ?? ''}
+                </span>
+                <button id="btn-copy-last-perf" class="btn btn-sm" style="height:28px;">Copy Lag Record</button>
+              </div>`
+            : '<span>Phase 1 MVP Testbed</span>'
+        }
       </footer>
     `;
 
@@ -349,6 +367,14 @@ export class LobbyView {
       copyUrlBtn.onclick = () => {
         void navigator.clipboard?.writeText(controllerUrl);
         copyUrlBtn.textContent = 'Copied Link';
+      };
+    }
+
+    const copyLastPerfBtn = this.el.querySelector<HTMLButtonElement>('#btn-copy-last-perf');
+    if (copyLastPerfBtn && this.lastPerfText) {
+      copyLastPerfBtn.onclick = () => {
+        void navigator.clipboard?.writeText(this.lastPerfText);
+        copyLastPerfBtn.textContent = 'Copied!';
       };
     }
   }

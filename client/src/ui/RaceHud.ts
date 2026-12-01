@@ -7,6 +7,7 @@ import type {
   TrackId,
   VehicleNetState
 } from '@apexline/shared';
+import type { PerfMonitor, PerfReport } from '../engine/PerfMonitor.js';
 import { getPowerUpSvg } from './icons.js';
 
 export interface RaceHudCallbacks {
@@ -104,6 +105,16 @@ export class RaceHud {
   private bannerEl!: HTMLDivElement;
   private autoGasBtn!: HTMLButtonElement;
   private muteBtnEl!: HTMLButtonElement;
+  private perfBtnEl!: HTMLButtonElement;
+  private perfPanelEl!: HTMLDivElement;
+  private perfSparkEl!: HTMLCanvasElement;
+  private perfSparkCtx!: CanvasRenderingContext2D;
+  private perfBodyEl!: HTMLDivElement;
+  private perfDiagEl!: HTMLDivElement;
+  private perfCopyBtn!: HTMLButtonElement;
+  private perfMonitor: PerfMonitor | null = null;
+  private perfOpen = false;
+  private lastPerfPanelAt = 0;
 
   private lastRank = -1;
   private lastTotalRacers = -1;
@@ -173,6 +184,7 @@ export class RaceHud {
 
         <div class="hud-top-right interactive">
           <div class="pill tabular" id="hud-perf">60 FPS | 0 ms</div>
+          <button id="hud-perf-btn" class="btn btn-sm" type="button">PERF</button>
           <button id="hud-autogas-btn" class="btn btn-sm">Auto-Gas: ON</button>
           <div class="segmented">
             ${(['low', 'medium', 'high'] as QualityPreset[])
@@ -188,6 +200,16 @@ export class RaceHud {
           <button id="hud-exit-btn" class="btn btn-sm">Lobby</button>
         </div>
       </div>
+
+      <aside class="perf-panel interactive" id="hud-perf-panel" style="display:none;">
+        <div class="perf-panel-head">
+          <span class="perf-panel-title">Frame &amp; Lag Recorder</span>
+          <button id="perf-copy-btn" class="btn btn-sm" type="button" style="height:26px;font-size:11px;">Copy Report</button>
+        </div>
+        <canvas id="perf-sparkline" class="perf-sparkline" width="240" height="48"></canvas>
+        <div class="perf-grid tabular" id="perf-metrics-grid"></div>
+        <div class="perf-diag" id="perf-diag-text">Recording race telemetry...</div>
+      </aside>
 
       <div class="hud-center" id="hud-center-overlay"></div>
       <div class="event-banner" id="hud-event-banner" style="display:none;"></div>
@@ -270,6 +292,29 @@ export class RaceHud {
     this.bannerEl = this.el.querySelector('#hud-event-banner') as HTMLDivElement;
     this.autoGasBtn = this.el.querySelector('#hud-autogas-btn') as HTMLButtonElement;
     this.muteBtnEl = this.el.querySelector('#hud-mute-btn') as HTMLButtonElement;
+    this.perfBtnEl = this.el.querySelector('#hud-perf-btn') as HTMLButtonElement;
+    this.perfPanelEl = this.el.querySelector('#hud-perf-panel') as HTMLDivElement;
+    this.perfSparkEl = this.el.querySelector('#perf-sparkline') as HTMLCanvasElement;
+    this.perfSparkCtx = this.perfSparkEl.getContext('2d')!;
+    this.perfBodyEl = this.el.querySelector('#perf-metrics-grid') as HTMLDivElement;
+    this.perfDiagEl = this.el.querySelector('#perf-diag-text') as HTMLDivElement;
+    this.perfCopyBtn = this.el.querySelector('#perf-copy-btn') as HTMLButtonElement;
+
+    this.perfBtnEl.onclick = () => {
+      this.perfOpen = !this.perfOpen;
+      this.perfPanelEl.style.display = this.perfOpen ? 'flex' : 'none';
+      this.perfBtnEl.classList.toggle('active-perf', this.perfOpen);
+      if (this.perfOpen) this.renderPerfPanel();
+    };
+
+    this.perfCopyBtn.onclick = () => {
+      if (!this.perfMonitor) return;
+      void navigator.clipboard?.writeText(this.perfMonitor.formatTextReport());
+      this.perfCopyBtn.textContent = 'Copied!';
+      window.setTimeout(() => {
+        this.perfCopyBtn.textContent = 'Copy Report';
+      }, 1500);
+    };
 
     this.autoGasBtn.onclick = () => {
       const on = this.callbacks.onToggleAutoGas();
@@ -294,6 +339,10 @@ export class RaceHud {
     if (exitBtn) exitBtn.onclick = () => this.callbacks.onReturnToLobby();
 
     this.syncNitroSegments(60);
+  }
+
+  setPerfMonitor(perf: PerfMonitor): void {
+    this.perfMonitor = perf;
   }
 
   setQuality(q: QualityPreset): void {
@@ -355,7 +404,7 @@ export class RaceHud {
     }, 1700);
   }
 
-  showFinished(standings: VehicleNetState[]): void {
+  showFinished(standings: VehicleNetState[], perfReport?: PerfReport): void {
     const rows = standings
       .map((car, i) => {
         const slot = this.slots.find((s) => s.slot === car.slot);
@@ -374,6 +423,24 @@ export class RaceHud {
       })
       .join('');
 
+    const perfHtml = perfReport
+      ? `
+        <div class="podium-perf-box">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span class="stat-label" style="color:var(--amber);">Race Frame &amp; Lag Record</span>
+            <button id="podium-copy-perf" class="btn btn-sm" type="button" style="height:26px;font-size:11px;">Copy Lag Report</button>
+          </div>
+          <div class="perf-grid tabular">
+            <div><span>Avg / 1% Low</span><strong>${perfReport.avgFps} / ${perfReport.onePercentLowFps} FPS</strong></div>
+            <div><span>Frame / GPU Wait</span><strong>${perfReport.avgFrameMs} / ${perfReport.avgGpuWaitMs} ms</strong></div>
+            <div><span>Slow (&gt;33ms)</span><strong>${perfReport.framesOver33ms} / ${perfReport.totalFrames}</strong></div>
+            <div><span>Max Net Gap</span><strong>${perfReport.maxNetGapMs} ms</strong></div>
+          </div>
+          <div class="perf-diag">${perfReport.diagnosis[0] ?? ''}</div>
+        </div>
+      `
+      : '';
+
     this.centerEl.innerHTML = `
       <div class="podium-modal">
         <div class="panel-header">
@@ -381,12 +448,21 @@ export class RaceHud {
           <span class="badge host">${this.totalLaps} Laps</span>
         </div>
         <div class="standings-list">${rows}</div>
+        ${perfHtml}
         <div style="display:flex;justify-content:flex-end;gap:10px;">
           <button id="podium-lobby-btn" class="btn">${this.isHost ? 'Back to Lobby' : 'Leave View'}</button>
           ${this.isHost ? '<button id="podium-again-btn" class="btn btn-primary" style="height:40px;font-size:17px;">Race Again</button>' : ''}
         </div>
       </div>
     `;
+
+    const copyPerfBtn = this.centerEl.querySelector<HTMLButtonElement>('#podium-copy-perf');
+    if (copyPerfBtn && this.perfMonitor) {
+      copyPerfBtn.onclick = () => {
+        void navigator.clipboard?.writeText(this.perfMonitor!.formatTextReport());
+        copyPerfBtn.textContent = 'Copied!';
+      };
+    }
 
     const lobbyBtn = this.centerEl.querySelector<HTMLButtonElement>('#podium-lobby-btn');
     if (lobbyBtn) lobbyBtn.onclick = () => this.callbacks.onReturnToLobby();
@@ -429,10 +505,22 @@ export class RaceHud {
       this.timerEl.textContent = timerText;
     }
 
-    const perfText = `${fps} FPS | ${pingMs} ms`;
+    const latest = this.perfMonitor?.getLatestMetrics();
+    const perfText = latest
+      ? `${fps} FPS | ${latest.frameMs.toFixed(0)} ms | ${pingMs} ms`
+      : `${fps} FPS | ${pingMs} ms`;
     if (perfText !== this.lastPerfText) {
       this.lastPerfText = perfText;
       this.perfEl.textContent = perfText;
+      this.perfEl.className = `pill tabular ${fps >= 50 ? 'perf-good' : fps >= 30 ? 'perf-warn' : 'perf-bad'}`;
+    }
+
+    if (this.perfOpen && this.perfMonitor) {
+      const now = performance.now();
+      if (now - this.lastPerfPanelAt >= 160) {
+        this.lastPerfPanelAt = now;
+        this.renderPerfPanel();
+      }
     }
 
     const kmh = Math.round(car.speed * 3.6);
@@ -606,5 +694,55 @@ export class RaceHud {
         ctx.stroke();
       }
     }
+  }
+
+  private renderPerfPanel(): void {
+    if (!this.perfMonitor) return;
+    const report = this.perfMonitor.getReport();
+    const latest = this.perfMonitor.getLatestMetrics();
+
+    // Draw 120-frame sparkline
+    const ctx = this.perfSparkCtx;
+    const w = this.perfSparkEl.width;
+    const h = this.perfSparkEl.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // 16.7ms (60FPS) and 33.3ms (30FPS) reference lines
+    const y60 = h - Math.min(h - 2, (16.7 / 60) * h);
+    const y30 = h - Math.min(h - 2, (33.3 / 60) * h);
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, y60);
+    ctx.lineTo(w, y60);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(232, 93, 108, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(0, y30);
+    ctx.lineTo(w, y30);
+    ctx.stroke();
+
+    const buf = this.perfMonitor.sparklineFrames;
+    const count = this.perfMonitor.sparklineCount;
+    const cursor = this.perfMonitor.sparklineCursor;
+    const stepW = w / buf.length;
+    for (let i = 0; i < count; i++) {
+      const idx = (cursor - count + i + buf.length) % buf.length;
+      const ms = buf[idx];
+      const barH = Math.max(2, Math.min(h - 2, (ms / 60) * h));
+      ctx.fillStyle = ms <= 18 ? '#34D399' : ms <= 33.5 ? '#E5A93C' : '#E85D6C';
+      ctx.fillRect(i * stepW, h - barH, Math.max(1, stepW - 0.5), barH);
+    }
+
+    this.perfBodyEl.innerHTML = `
+      <div><span>Avg / 1% Low</span><strong>${report.avgFps} / ${report.onePercentLowFps} FPS</strong></div>
+      <div><span>Frame / GPU Wait</span><strong>${latest.frameMs.toFixed(1)} / ${latest.gpuWaitMs.toFixed(1)} ms</strong></div>
+      <div><span>Render / Phys</span><strong>${latest.renderMs.toFixed(1)} / ${latest.physicsMs.toFixed(1)} ms</strong></div>
+      <div><span>Net Gap (Max)</span><strong>${Math.round(latest.netGapMs)} (${report.maxNetGapMs}) ms</strong></div>
+      <div><span>Calls / Tris</span><strong>${latest.drawCalls} / ${latest.triangles}</strong></div>
+      <div><span>Canvas / DPR</span><strong>${report.canvasWidth}x${report.canvasHeight} (${report.dpr})</strong></div>
+    `;
+    this.perfDiagEl.textContent = `${report.gpuRenderer} — ${report.diagnosis[0] ?? ''}`;
   }
 }

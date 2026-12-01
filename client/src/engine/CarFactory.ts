@@ -18,7 +18,7 @@ export interface CarVisualInstance {
 function createExtrudedProfile(
   points: ReadonlyArray<readonly [number, number]>,
   width: number,
-  bevelSize = 0.04
+  _bevelSize = 0
 ): THREE.ExtrudeGeometry {
   const shape = new THREE.Shape();
   shape.moveTo(points[0][0], points[0][1]);
@@ -29,10 +29,7 @@ function createExtrudedProfile(
 
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: width,
-    bevelEnabled: bevelSize > 0,
-    bevelThickness: bevelSize,
-    bevelSize,
-    bevelSegments: 2,
+    bevelEnabled: false,
     curveSegments: 1
   });
   // Map 2D (x -> +Z forward, y -> +Y up) and center symmetrically along X
@@ -46,7 +43,7 @@ function createWheelArchGeometry(): THREE.ExtrudeGeometry {
   const rInner = 0.47;
   const rOuter = 0.60;
   const shape = new THREE.Shape();
-  const segs = 8;
+  const segs = 6;
   // Outer arch from rear (-0.58) to front (+0.58)
   for (let i = 0; i <= segs; i++) {
     const a = Math.PI - (i / segs) * Math.PI;
@@ -67,10 +64,7 @@ function createWheelArchGeometry(): THREE.ExtrudeGeometry {
   const width = 0.34;
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: width,
-    bevelEnabled: true,
-    bevelThickness: 0.03,
-    bevelSize: 0.03,
-    bevelSegments: 1,
+    bevelEnabled: false,
     curveSegments: 1
   });
   geo.rotateY(-Math.PI / 2);
@@ -244,7 +238,7 @@ export class CarFactory {
     );
     disposablesGeo.push(midBodyGeo);
     const midBody = new THREE.Mesh(midBodyGeo, paintMat);
-    midBody.castShadow = true;
+    midBody.castShadow = false;
     midBody.receiveShadow = true;
     bodyGroup.add(midBody);
 
@@ -284,7 +278,7 @@ export class CarFactory {
     for (const [ax, az] of archPositions) {
       const arch = new THREE.Mesh(archGeo, paintMat);
       arch.position.set(ax, 0, az);
-      arch.castShadow = true;
+      arch.castShadow = false;
       bodyGroup.add(arch);
     }
 
@@ -303,7 +297,7 @@ export class CarFactory {
     for (const sx of [-0.90, 0.90]) {
       const haunch = new THREE.Mesh(rearHaunchGeo, paintMat);
       haunch.position.set(sx, 0.56, -2.01);
-      haunch.castShadow = true;
+      haunch.castShadow = false;
       bodyGroup.add(haunch);
     }
 
@@ -321,7 +315,7 @@ export class CarFactory {
     );
     disposablesGeo.push(canopyGeo);
     const canopy = new THREE.Mesh(canopyGeo, glassMat);
-    canopy.castShadow = true;
+    canopy.castShadow = false;
     bodyGroup.add(canopy);
 
     // Painted fastback roof buttress rails framing the glass canopy
@@ -376,7 +370,7 @@ export class CarFactory {
     const wing = new THREE.Mesh(wingGeo, darkTrimMat);
     wing.position.set(0, 1.26, -2.04);
     wing.rotation.x = -0.09;
-    wing.castShadow = true;
+    wing.castShadow = false;
     bodyGroup.add(wing);
 
     const endplateGeo = new THREE.BoxGeometry(0.06, 0.24, 0.52);
@@ -467,7 +461,7 @@ export class CarFactory {
       const tire = new THREE.Mesh(this.sharedWheelGeo, this.sharedWheelMat);
       const rim = new THREE.Mesh(this.sharedRimGeo, this.sharedRimMat);
       tire.add(rim);
-      tire.castShadow = true;
+      tire.castShadow = false;
       wheels.push(tire);
       return tire;
     };

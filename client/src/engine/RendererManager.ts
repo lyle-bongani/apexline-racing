@@ -54,17 +54,11 @@ export class RendererManager {
   applyQuality(preset: QualityPreset): void {
     this.quality = preset;
     if (preset === 'low') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.85));
       this.renderer.shadowMap.enabled = false;
     } else if (preset === 'medium') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
-      this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFShadowMap;
-      this.sunLight.shadow.mapSize.set(512, 512);
-      if (this.sunLight.shadow.map) {
-        this.sunLight.shadow.map.dispose();
-        this.sunLight.shadow.map = null;
-      }
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
+      this.renderer.shadowMap.enabled = false;
     } else {
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       this.renderer.shadowMap.enabled = true;
@@ -76,6 +70,16 @@ export class RendererManager {
       }
     }
     this.resize();
+  }
+
+  getRenderStats(): { calls: number; triangles: number; width: number; height: number; dpr: number } {
+    return {
+      calls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      width: this.renderer.domElement.width,
+      height: this.renderer.domElement.height,
+      dpr: this.renderer.getPixelRatio()
+    };
   }
 
   resize(): void {

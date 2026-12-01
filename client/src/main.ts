@@ -36,6 +36,7 @@ const showToast = (message: string) => {
 };
 
 const handleQuality = (q: QualityPreset) => {
+  speedLines.enabled = q !== 'low';
   gameScene.setQuality(q);
   lobbyView.setQuality(q);
   raceHud.setQuality(q);
@@ -73,6 +74,14 @@ const raceHud = new RaceHud({
   onRaceAgain: () => socket.send({ type: 'start_race' })
 });
 raceHud.setMuted(audio.muted);
+raceHud.setPerfMonitor(gameScene.perf);
+
+gameScene.onAutoQualityDrop = (nextQuality, reason) => {
+  speedLines.enabled = nextQuality !== 'low';
+  lobbyView.setQuality(nextQuality);
+  raceHud.setQuality(nextQuality);
+  showToast(`${reason} — switched to ${nextQuality.toUpperCase()} quality for smoother FPS.`);
+};
 
 function showView(mode: 'lobby' | 'race'): void {
   uiRoot.innerHTML = '';
@@ -131,12 +140,19 @@ gameScene.onLocalTelemetry = (car, usingPhone, elapsedMs) => {
 
 gameScene.onFrameJuice = (dt, car, racing) => {
   if (!car) {
+    const a0 = performance.now();
     audio.updateDriving(0, false, false, true, false);
+    const audioMs = performance.now() - a0;
+    const s0 = performance.now();
     speedLines.update(dt, 0, false, false, false, false, false);
-    return;
+    const speedLinesMs = performance.now() - s0;
+    return { speedLinesMs, audioMs };
   }
   const kmh = car.speed * 3.6;
+  const a0 = performance.now();
   audio.updateDriving(kmh, car.drifting, car.boosting, car.grounded, racing);
+  const audioMs = performance.now() - a0;
+  const s0 = performance.now();
   speedLines.update(
     dt,
     kmh,
@@ -146,6 +162,8 @@ gameScene.onFrameJuice = (dt, car, racing) => {
     car.stunTimer > 0,
     racing
   );
+  const speedLinesMs = performance.now() - s0;
+  return { speedLinesMs, audioMs };
 };
 
 socket.onMessage((msg) => {
@@ -160,14 +178,19 @@ socket.onMessage((msg) => {
       else if (msg.lobby.phase === 'racing' || msg.lobby.phase === 'countdown') showView('race');
       break;
 
-    case 'lobby_state':
+    case 'lobby_state': {
+      const wasInRace = currentLobby && currentLobby.phase !== 'lobby';
       currentLobby = msg.lobby;
       gameScene.syncLobby(msg.lobby, localSlot);
+      if (wasInRace && msg.lobby.phase === 'lobby' && gameScene.perf.getReport().totalFrames > 10) {
+        lobbyView.setLastPerfReport(gameScene.perf.getReport(), gameScene.perf.formatTextReport());
+      }
       lobbyView.updateLobby(msg.lobby, localSlot);
       raceHud.configureLobby(msg.lobby, localSlot);
       if (msg.lobby.phase === 'lobby') showView('lobby');
       else if (msg.lobby.phase === 'racing' || msg.lobby.phase === 'countdown') showView('race');
       break;
+    }
 
     case 'race_countdown':
       showView('race');
@@ -192,7 +215,8 @@ socket.onMessage((msg) => {
 
     case 'race_finished':
       gameScene.setFinishedPhase();
-      raceHud.showFinished(msg.standings);
+      raceHud.showFinished(msg.standings, gameScene.perf.getReport());
+      lobbyView.setLastPerfReport(gameScene.perf.getReport(), gameScene.perf.formatTextReport());
       break;
 
     case 'input_echo':

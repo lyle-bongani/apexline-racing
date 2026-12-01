@@ -1027,6 +1027,108 @@ body {
   border: 1px solid var(--border-hairline);
 }
 
+/* Frame & Lag Profiler Panel */
+.pill.perf-good {
+  border-color: rgba(52, 211, 153, 0.45);
+  color: var(--emerald);
+}
+.pill.perf-warn {
+  border-color: rgba(229, 169, 60, 0.55);
+  color: var(--amber);
+}
+.pill.perf-bad {
+  border-color: rgba(232, 93, 108, 0.65);
+  color: var(--rose);
+}
+
+.btn.active-perf {
+  border-color: var(--amber);
+  color: var(--amber);
+  background: rgba(229, 169, 60, 0.14);
+}
+
+.perf-panel {
+  position: fixed;
+  top: 64px;
+  right: 24px;
+  z-index: 30;
+  width: 268px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(18, 21, 28, 0.94);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.perf-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.perf-panel-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+
+.perf-sparkline {
+  width: 100%;
+  height: 48px;
+  border-radius: 6px;
+  background: rgba(27, 32, 42, 0.85);
+  border: 1px solid var(--border-hairline);
+  display: block;
+}
+
+.perf-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  font-size: 11px;
+}
+
+.perf-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.perf-grid span {
+  color: var(--ink-muted);
+  font-size: 10px;
+}
+
+.perf-grid strong {
+  color: var(--ink-primary);
+  font-weight: 700;
+}
+
+.perf-diag {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--cyan);
+  padding-top: 6px;
+  border-top: 1px solid var(--border-hairline);
+  word-break: break-word;
+}
+
+.podium-perf-box {
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(18, 21, 28, 0.72);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 @media (max-width: 980px) {
   .lobby-grid {
     grid-template-columns: 1fr;

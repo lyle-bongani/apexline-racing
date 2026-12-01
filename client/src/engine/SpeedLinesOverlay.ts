@@ -21,6 +21,7 @@ const COLOR_STUN_CYAN = '#38BDF8';
 
 export class SpeedLinesOverlay {
   public readonly el: HTMLCanvasElement;
+  public enabled = true;
 
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly streaks: StreakEntry[];
@@ -31,6 +32,7 @@ export class SpeedLinesOverlay {
   private elapsed = 0;
   private shieldGradient: CanvasGradient | null = null;
   private stunGradient: CanvasGradient | null = null;
+  private visible = false;
   private disposed = false;
 
   constructor() {
@@ -41,6 +43,7 @@ export class SpeedLinesOverlay {
     this.el.style.height = '100%';
     this.el.style.pointerEvents = 'none';
     this.el.style.zIndex = '5';
+    this.el.style.display = 'none';
 
     this.ctx = this.el.getContext('2d');
 
@@ -76,7 +79,7 @@ export class SpeedLinesOverlay {
 
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = 1;
 
     this.width = w;
     this.height = h;
@@ -130,11 +133,28 @@ export class SpeedLinesOverlay {
     const ctx = this.ctx;
     if (!ctx || this.disposed) return;
 
+    const shouldShow =
+      this.enabled &&
+      racing &&
+      (speedKmh > 210 || boosting || shieldActive || stunned);
+
+    if (!shouldShow) {
+      if (this.visible) {
+        this.visible = false;
+        ctx.clearRect(0, 0, this.width, this.height);
+        this.el.style.display = 'none';
+      }
+      return;
+    }
+
+    if (!this.visible) {
+      this.visible = true;
+      this.el.style.display = 'block';
+    }
+
     const w = this.width;
     const h = this.height;
     ctx.clearRect(0, 0, w, h);
-
-    if (!racing) return;
 
     const safeDt = dt > 0 && dt < 0.25 ? dt : 0.016;
     this.elapsed += safeDt;

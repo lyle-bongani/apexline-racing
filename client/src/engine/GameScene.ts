@@ -17,6 +17,7 @@ import {
 } from '@apexline/shared';
 import { CarFactory, type CarVisualInstance } from './CarFactory.js';
 import { ChaseCamera } from './ChaseCamera.js';
+import { PerfMonitor } from './PerfMonitor.js';
 import { PowerUpSystem } from './PowerUpSystem.js';
 import { RendererManager } from './RendererManager.js';
 import { TrackBuilder } from './TrackBuilder.js';
@@ -34,6 +35,7 @@ interface PendingInputFrame {
 
 export class GameScene {
   public readonly rendererMgr: RendererManager;
+  public readonly perf: PerfMonitor;
   public readonly chaseCam = new ChaseCamera();
   public currentTrackId: TrackId = 'sunset-circuit';
   public trackData: TrackGeometryData;
@@ -73,15 +75,22 @@ export class GameScene {
   private lastFrameTime = performance.now();
   private lastHudUpdateAt = 0;
   private lastInputSentAt = 0;
+  private lowFpsTimer = 0;
   private rafId = 0;
   private lobbySlotsRef: LobbyState['slots'] = [];
 
   public onLocalTelemetry?: (car: VehicleNetState, usingPhone: boolean, elapsedMs: number) => void;
-  public onFrameJuice?: (dt: number, car: VehicleNetState | null, racing: boolean) => void;
+  public onFrameJuice?: (
+    dt: number,
+    car: VehicleNetState | null,
+    racing: boolean
+  ) => { speedLinesMs: number; audioMs: number } | void;
+  public onAutoQualityDrop?: (newPreset: QualityPreset, reason: string) => void;
   public onSendInput?: (input: ControlInput) => void;
 
   constructor(canvas: HTMLCanvasElement) {
     this.rendererMgr = new RendererManager(canvas);
+    this.perf = new PerfMonitor(this.rendererMgr.renderer);
     this.trackData = buildTrackGeometryData(this.currentTrackId);
     this.loadTrack(this.currentTrackId);
     this.bindKeyboard();
@@ -174,6 +183,7 @@ export class GameScene {
   setQuality(preset: QualityPreset): void {
     this.rendererMgr.applyQuality(preset);
     this.loadTrack(this.currentTrackId);
+    this.perf.updateSessionMeta(preset, Math.max(1, this.carVisuals.size));
   }
 
   syncLobby(lobby: LobbyState, localSlot: number): void {
@@ -188,9 +198,14 @@ export class GameScene {
     }
     if (lobby.phase === 'lobby') {
       this.phase = 'lobby';
+      this.perf.stopRaceSession();
+      this.lowFpsTimer = 0;
       this.clearCars();
     } else if (lobby.phase === 'racing') {
       this.phase = 'racing';
+      if (!this.perf.isRecording()) {
+        this.perf.startRaceSession(this.currentTrackId, this.rendererMgr.quality, lobby.slots.length);
+      }
     } else if (lobby.phase === 'countdown') {
       this.phase = 'countdown';
     }
@@ -245,6 +260,7 @@ export class GameScene {
     }
     this.totalLaps = totalLaps;
     this.phase = 'countdown';
+    this.lowFpsTimer = 0;
     this.snapshots = [];
     this.pendingInputs = [];
     this.serverClockOffset = null;
@@ -270,10 +286,17 @@ export class GameScene {
 
   setRacingPhase(): void {
     this.phase = 'racing';
+    this.lastFrameTime = performance.now();
+    this.perf.startRaceSession(
+      this.currentTrackId,
+      this.rendererMgr.quality,
+      Math.max(1, this.carVisuals.size)
+    );
   }
 
   setFinishedPhase(): void {
     this.phase = 'finished';
+    this.perf.stopRaceSession();
   }
 
   onPhoneInputEcho(slot: number, input: ControlInput): void {
@@ -305,6 +328,7 @@ export class GameScene {
     }
 
     const map = new Map<number, VehicleNetState>();
+    let localErrDist = 0;
     for (const v of vehicles) {
       map.set(v.slot, v);
       if (v.slot === this.localSlot) {
@@ -337,6 +361,7 @@ export class GameScene {
           const dy = prevY - reconciled.y;
           const dz = prevZ - reconciled.z;
           const errDist = Math.hypot(dx, dz);
+          localErrDist = errDist;
 
           if (errDist < 16) {
             // Absorb small residual divergence into visual error offset (zero snap!)
@@ -353,6 +378,8 @@ export class GameScene {
         }
       }
     }
+
+    this.perf.recordNetSnapshot(recvTime, this.pingMs, localErrDist);
 
     this.snapshots.push({ serverMs: elapsedMs, recvTime, vehicles: map });
     if (this.snapshots.length > 14) {
@@ -438,14 +465,18 @@ export class GameScene {
   private loop = (): void => {
     this.rafId = requestAnimationFrame(this.loop);
     const now = performance.now();
-    const dt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
+    const rawFrameMs = Math.max(0.5, now - this.lastFrameTime);
+    const dt = Math.min(0.05, rawFrameMs / 1000);
     this.lastFrameTime = now;
 
     if (this.phase === 'lobby') {
+      const r0 = performance.now();
       this.chaseCam.updateOrbitalPreview(this.trackData, this.rendererMgr.camera, dt);
       this.powerUpSystem?.syncState([], [], dt);
       this.onFrameJuice?.(dt, null, false);
       this.rendererMgr.render(dt);
+      const rMs = performance.now() - r0;
+      this.perf.recordFrame(rawFrameMs, 0, rMs, 0, 0, 0, 0);
       return;
     }
 
@@ -457,6 +488,7 @@ export class GameScene {
         : kbInput;
 
     // Client-side fixed-timestep prediction only when driving on desktop keyboard
+    const physStart = performance.now();
     if (this.phase === 'racing' && !phoneActive && this.predictedCar) {
       this.physicsAccum += dt;
       let lastSteppedSeq = kbInput.seq;
@@ -483,6 +515,7 @@ export class GameScene {
         this.onSendInput({ ...kbInput, seq: lastSteppedSeq });
       }
     }
+    const physicsMs = performance.now() - physStart;
 
     // Smoothly decay visual reconciliation error
     const errDecay = Math.exp(-11 * dt);
@@ -554,19 +587,47 @@ export class GameScene {
       }
     }
 
+    let hudMs = 0;
     if (!focusCar) focusCar = this.predictedCar ?? this.localCar;
     if (focusCar) {
       this.chaseCam.updateChase(focusCar, this.rendererMgr.camera, dt);
       this.rendererMgr.updateSunFollow(focusCar.x, focusCar.z);
       if (this.onLocalTelemetry && now - this.lastHudUpdateAt >= 66) {
         this.lastHudUpdateAt = now;
+        const h0 = performance.now();
         this.onLocalTelemetry(focusCar, phoneActive, this.elapsedMs);
+        hudMs = performance.now() - h0;
       }
     }
 
-    this.onFrameJuice?.(dt, focusCar, this.phase === 'racing');
+    const juice = this.onFrameJuice?.(dt, focusCar, this.phase === 'racing');
+    const speedLinesMs = juice ? juice.speedLinesMs : 0;
+    const audioMs = juice ? juice.audioMs : 0;
+
+    const r0 = performance.now();
     this.powerUpSystem?.syncState(this.latestPowerUps, this.latestProjectiles, dt);
     this.rendererMgr.render(dt);
+    const renderMs = performance.now() - r0;
+
+    const speedKmh = focusCar ? focusCar.speed * 3.6 : 0;
+    if (document.visibilityState === 'visible') {
+      this.perf.recordFrame(rawFrameMs, physicsMs, renderMs, speedLinesMs, hudMs, audioMs, speedKmh);
+    }
+
+    // Gentle Auto-FPS Watchdog during active racing
+    if (this.phase === 'racing' && this.rendererMgr.quality !== 'low') {
+      if (this.rendererMgr.fps < 25) {
+        this.lowFpsTimer += dt;
+        if (this.lowFpsTimer >= 3.5) {
+          this.lowFpsTimer = 0;
+          const nextQuality: QualityPreset = this.rendererMgr.quality === 'high' ? 'medium' : 'low';
+          this.setQuality(nextQuality);
+          this.onAutoQualityDrop?.(nextQuality, 'Low FPS detected');
+        }
+      } else {
+        this.lowFpsTimer = Math.max(0, this.lowFpsTimer - dt * 0.5);
+      }
+    }
   };
 
   dispose(): void {
