@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { VehicleNetState } from '@apexline/shared';
+import { sharedAssetLoader } from './AssetLoader.js';
 
 export interface CarVisualInstance {
   root: THREE.Group;
@@ -12,6 +13,8 @@ export interface CarVisualInstance {
   underglowMat?: THREE.MeshBasicMaterial;
   shieldMesh: THREE.Mesh;
   tagSprite: THREE.Sprite;
+  modelFrontWheels?: THREE.Object3D[];
+  modelAllWheels?: THREE.Object3D[];
   dispose: () => void;
 }
 
@@ -127,6 +130,17 @@ export class CarFactory {
     const bodyGroup = new THREE.Group();
     root.add(bodyGroup);
 
+    // Placeholder group (shown instantaneously while Ferrari .glb decodes, then hidden)
+    const placeholderGroup = new THREE.Group();
+    bodyGroup.add(placeholderGroup);
+    const placeholderWheelGroup = new THREE.Group();
+    root.add(placeholderWheelGroup);
+
+    let isDisposed = false;
+    const asyncDisposablesGeo: THREE.BufferGeometry[] = [];
+    const asyncDisposablesMat: THREE.Material[] = [];
+    const asyncDisposablesTex: THREE.Texture[] = [];
+
     const paintMat = new THREE.MeshStandardMaterial({
       color: colorHex,
       roughness: 0.24,
@@ -222,7 +236,7 @@ export class CarFactory {
     const chassis = new THREE.Mesh(chassisGeo, paintMat);
     chassis.castShadow = true;
     chassis.receiveShadow = true;
-    bodyGroup.add(chassis);
+    placeholderGroup.add(chassis);
 
     // 2. Wide mid-body side pods between wheel wells
     const midBodyGeo = createExtrudedProfile(
@@ -240,7 +254,7 @@ export class CarFactory {
     const midBody = new THREE.Mesh(midBodyGeo, paintMat);
     midBody.castShadow = false;
     midBody.receiveShadow = true;
-    bodyGroup.add(midBody);
+    placeholderGroup.add(midBody);
 
     // Side aero intake scoops tucked behind the doors
     const intakeGeo = new THREE.BoxGeometry(0.16, 0.28, 0.42);
@@ -248,7 +262,7 @@ export class CarFactory {
     for (const sx of [-0.95, 0.95]) {
       const intake = new THREE.Mesh(intakeGeo, darkTrimMat);
       intake.position.set(sx, 0.54, -0.58);
-      bodyGroup.add(intake);
+      placeholderGroup.add(intake);
     }
 
     // 3. Front aero splitter + endplate winglets
@@ -256,14 +270,14 @@ export class CarFactory {
     disposablesGeo.push(splitterGeo);
     const splitter = new THREE.Mesh(splitterGeo, darkTrimMat);
     splitter.position.set(0, 0.21, 2.02);
-    bodyGroup.add(splitter);
+    placeholderGroup.add(splitter);
 
     const wingletGeo = new THREE.BoxGeometry(0.06, 0.16, 0.42);
     disposablesGeo.push(wingletGeo);
     for (const sx of [-1.06, 1.06]) {
       const winglet = new THREE.Mesh(wingletGeo, darkTrimMat);
       winglet.position.set(sx, 0.27, 2.0);
-      bodyGroup.add(winglet);
+      placeholderGroup.add(winglet);
     }
 
     // 4. Flared front & rear wheel arches
@@ -279,7 +293,7 @@ export class CarFactory {
       const arch = new THREE.Mesh(archGeo, paintMat);
       arch.position.set(ax, 0, az);
       arch.castShadow = false;
-      bodyGroup.add(arch);
+      placeholderGroup.add(arch);
     }
 
     // 5. Side skirt aero blades
@@ -288,7 +302,7 @@ export class CarFactory {
     for (const sx of [-1.03, 1.03]) {
       const skirt = new THREE.Mesh(skirtGeo, darkTrimMat);
       skirt.position.set(sx, 0.21, 0);
-      bodyGroup.add(skirt);
+      placeholderGroup.add(skirt);
     }
 
     // 6. Muscular wide rear haunches framing the tail fascia
@@ -298,7 +312,7 @@ export class CarFactory {
       const haunch = new THREE.Mesh(rearHaunchGeo, paintMat);
       haunch.position.set(sx, 0.56, -2.01);
       haunch.castShadow = false;
-      bodyGroup.add(haunch);
+      placeholderGroup.add(haunch);
     }
 
     // 7. Raked dark-tinted cockpit canopy + fastback roofline
@@ -316,7 +330,7 @@ export class CarFactory {
     disposablesGeo.push(canopyGeo);
     const canopy = new THREE.Mesh(canopyGeo, glassMat);
     canopy.castShadow = false;
-    bodyGroup.add(canopy);
+    placeholderGroup.add(canopy);
 
     // Painted fastback roof buttress rails framing the glass canopy
     const roofRailGeo = createExtrudedProfile(
@@ -336,7 +350,7 @@ export class CarFactory {
     for (const sx of [-0.64, 0.64]) {
       const rail = new THREE.Mesh(roofRailGeo, paintMat);
       rail.position.set(sx, 0, 0);
-      bodyGroup.add(rail);
+      placeholderGroup.add(rail);
     }
 
     // 8. Sculpted rear diffuser with strakes and twin dark exhaust barrels
@@ -345,14 +359,14 @@ export class CarFactory {
     const diffuser = new THREE.Mesh(diffuserGeo, darkTrimMat);
     diffuser.position.set(0, 0.25, -2.08);
     diffuser.rotation.x = 0.22;
-    bodyGroup.add(diffuser);
+    placeholderGroup.add(diffuser);
 
     const strakeGeo = new THREE.BoxGeometry(0.05, 0.18, 0.40);
     disposablesGeo.push(strakeGeo);
     for (const sx of [-0.60, -0.20, 0.20, 0.60]) {
       const strake = new THREE.Mesh(strakeGeo, darkTrimMat);
       strake.position.set(sx, 0.25, -2.10);
-      bodyGroup.add(strake);
+      placeholderGroup.add(strake);
     }
 
     const exhaustGeo = new THREE.CylinderGeometry(0.11, 0.125, 0.30, 12);
@@ -361,7 +375,7 @@ export class CarFactory {
     for (const sx of [-0.42, 0.42]) {
       const pipe = new THREE.Mesh(exhaustGeo, exhaustMat);
       pipe.position.set(sx, 0.36, -2.18);
-      bodyGroup.add(pipe);
+      placeholderGroup.add(pipe);
     }
 
     // 9. Elevated GT rear wing with endplates & swept swan-neck struts
@@ -371,14 +385,14 @@ export class CarFactory {
     wing.position.set(0, 1.26, -2.04);
     wing.rotation.x = -0.09;
     wing.castShadow = false;
-    bodyGroup.add(wing);
+    placeholderGroup.add(wing);
 
     const endplateGeo = new THREE.BoxGeometry(0.06, 0.24, 0.52);
     disposablesGeo.push(endplateGeo);
     for (const sx of [-1.05, 1.05]) {
       const ep = new THREE.Mesh(endplateGeo, paintMat);
       ep.position.set(sx, 1.24, -2.04);
-      bodyGroup.add(ep);
+      placeholderGroup.add(ep);
     }
 
     const strutGeo = new THREE.BoxGeometry(0.07, 0.42, 0.22);
@@ -387,7 +401,7 @@ export class CarFactory {
       const strut = new THREE.Mesh(strutGeo, darkTrimMat);
       strut.position.set(sx, 1.04, -1.96);
       strut.rotation.x = 0.22;
-      bodyGroup.add(strut);
+      placeholderGroup.add(strut);
     }
 
     // 10. Sharp twin LED headlight strips (+Z front)
@@ -398,7 +412,7 @@ export class CarFactory {
       hl.position.set(side * 0.58, 0.48, 2.08);
       hl.rotation.y = side * -0.26;
       hl.rotation.x = 0.16;
-      bodyGroup.add(hl);
+      placeholderGroup.add(hl);
     }
 
     // 11. Full-width glowing LED tail-light bar (-Z rear)
@@ -406,14 +420,14 @@ export class CarFactory {
     disposablesGeo.push(tailBarGeo);
     const tailBar = new THREE.Mesh(tailBarGeo, tailLightMat);
     tailBar.position.set(0, 0.68, -2.24);
-    bodyGroup.add(tailBar);
+    placeholderGroup.add(tailBar);
 
     const tailEdgeGeo = new THREE.BoxGeometry(0.30, 0.12, 0.09);
     disposablesGeo.push(tailEdgeGeo);
     for (const sx of [-0.79, 0.79]) {
       const edge = new THREE.Mesh(tailEdgeGeo, tailLightMat);
       edge.position.set(sx, 0.68, -2.24);
-      bodyGroup.add(edge);
+      placeholderGroup.add(edge);
     }
 
     // 12. Subtle additive underglow plane beneath chassis
@@ -469,20 +483,20 @@ export class CarFactory {
     const flPivot = new THREE.Group();
     flPivot.position.set(1.02, 0.42, 1.35);
     flPivot.add(makeWheel());
-    root.add(flPivot);
+    placeholderWheelGroup.add(flPivot);
 
     const frPivot = new THREE.Group();
     frPivot.position.set(-1.02, 0.42, 1.35);
     frPivot.add(makeWheel());
-    root.add(frPivot);
+    placeholderWheelGroup.add(frPivot);
 
     const rl = makeWheel();
     rl.position.set(1.02, 0.42, -1.35);
-    root.add(rl);
+    placeholderWheelGroup.add(rl);
 
     const rr = makeWheel();
     rr.position.set(-1.02, 0.42, -1.35);
-    root.add(rr);
+    placeholderWheelGroup.add(rr);
 
     // 15. Shield dome
     const shieldGeo = new THREE.IcosahedronGeometry(2.75, 1);
@@ -518,7 +532,7 @@ export class CarFactory {
     tagSprite.scale.set(3.2, 0.8, 1);
     root.add(tagSprite);
 
-    return {
+    const instance: CarVisualInstance = {
       root,
       bodyGroup,
       frontWheelPivots: [flPivot, frPivot],
@@ -529,12 +543,99 @@ export class CarFactory {
       underglowMat,
       shieldMesh,
       tagSprite,
+      modelFrontWheels: [],
+      modelAllWheels: [],
       dispose: () => {
+        isDisposed = true;
         for (const g of disposablesGeo) g.dispose();
         for (const m of disposablesMat) m.dispose();
         for (const t of disposablesTex) t.dispose();
+        for (const g of asyncDisposablesGeo) g.dispose();
+        for (const m of asyncDisposablesMat) m.dispose();
+        for (const t of asyncDisposablesTex) t.dispose();
       }
     };
+
+    // Asynchronously load & swap in the real Draco-compressed Ferrari 458 Italia .glb
+    void sharedAssetLoader.loadDracoModel('/models/ferrari.glb').then((carScene) => {
+      if (!carScene || isDisposed) {
+        if (carScene) {
+          carScene.traverse((o) => {
+            if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose();
+          });
+        }
+        return;
+      }
+
+      // Normalize Ferrari scale (~4.45m length), center X/Z, sit tires flush on y=0, orient forward +Z
+      carScene.rotation.y = Math.PI;
+      carScene.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(carScene);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const scale = 4.45 / Math.max(0.1, size.z);
+
+      const ferrariHolder = new THREE.Group();
+      carScene.scale.setScalar(scale);
+      carScene.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+      ferrariHolder.add(carScene);
+
+      const bodyPbrMat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        metalness: 0.72,
+        roughness: 0.22
+      });
+      const ferrariGlassMat = new THREE.MeshStandardMaterial({
+        color: '#0c121d',
+        metalness: 0.9,
+        roughness: 0.12
+      });
+      asyncDisposablesMat.push(bodyPbrMat, ferrariGlassMat);
+
+      carScene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        asyncDisposablesGeo.push(mesh.geometry);
+        const origMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of origMats) {
+          if (m) asyncDisposablesMat.push(m);
+        }
+
+        // Remove any baked flat floor shadow plane shipped inside ferrari.glb
+        if (/shadow/i.test(mesh.name)) {
+          mesh.visible = false;
+          return;
+        }
+
+        mesh.castShadow = mesh.name === 'body';
+        mesh.receiveShadow = false;
+
+        const matName = !Array.isArray(mesh.material) ? mesh.material?.name || '' : '';
+        if (mesh.name === 'body' || matName === 'Body_Color') {
+          mesh.material = bodyPbrMat;
+        } else if (mesh.name === 'glass' || matName === 'Glass_Gray') {
+          mesh.material = ferrariGlassMat;
+        } else if (mesh.name === 'lights_red' || matName === 'Taillight_Glass') {
+          mesh.material = tailLightMat;
+        }
+      });
+
+      const wFl = carScene.getObjectByName('wheel_fl');
+      const wFr = carScene.getObjectByName('wheel_fr');
+      const wRl = carScene.getObjectByName('wheel_rl');
+      const wRr = carScene.getObjectByName('wheel_rr');
+
+      if (wFl) wFl.rotation.order = 'YXZ';
+      if (wFr) wFr.rotation.order = 'YXZ';
+      if (wFl && wFr) instance.modelFrontWheels = [wFl, wFr];
+      instance.modelAllWheels = [wFl, wFr, wRl, wRr].filter((w): w is THREE.Object3D => Boolean(w));
+
+      placeholderGroup.visible = false;
+      placeholderWheelGroup.visible = false;
+      bodyGroup.add(ferrariHolder);
+    });
+
+    return instance;
   }
 
   updateVisuals(inst: CarVisualInstance, state: VehicleNetState, dt: number, isBraking: boolean): void {
@@ -553,6 +654,17 @@ export class CarFactory {
     const wheelDelta = (state.speed / 0.42) * dt;
     for (const w of inst.wheels) {
       w.rotation.x += wheelDelta;
+    }
+
+    if (inst.modelFrontWheels) {
+      for (const fw of inst.modelFrontWheels) {
+        fw.rotation.y = steerAngle;
+      }
+    }
+    if (inst.modelAllWheels) {
+      for (const mw of inst.modelAllWheels) {
+        mw.rotation.x -= wheelDelta;
+      }
     }
 
     // Brake & drift full-width tail-light bar

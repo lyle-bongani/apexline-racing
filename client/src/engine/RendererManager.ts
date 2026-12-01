@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { QualityPreset } from '@apexline/shared';
 
 export class RendererManager {
@@ -13,6 +14,7 @@ export class RendererManager {
   private frames = 0;
   private fpsAccum = 0;
   private resizeObserver: ResizeObserver;
+  private envRT: THREE.WebGLRenderTarget;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -25,6 +27,16 @@ export class RendererManager {
     this.renderer.toneMappingExposure = 1.1;
 
     this.scene = new THREE.Scene();
+
+    // Pre-bake lightweight IBL RoomEnvironment once so real PBR GLB cars & metallic trim gleam cleanly
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    this.envRT = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.72;
+    roomEnv.dispose();
+    pmrem.dispose();
+
     this.camera = new THREE.PerspectiveCamera(64, window.innerWidth / Math.max(1, window.innerHeight), 0.3, 950);
 
     this.ambientLight = new THREE.HemisphereLight('#d8e2ff', '#1b202a', 1.15);
@@ -111,6 +123,7 @@ export class RendererManager {
 
   dispose(): void {
     this.resizeObserver.disconnect();
+    this.envRT.dispose();
     this.renderer.dispose();
   }
 }

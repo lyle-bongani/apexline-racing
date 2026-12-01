@@ -4,12 +4,22 @@ import {
   type QualityPreset,
   type TrackGeometryData
 } from '@apexline/shared';
+import { sharedAssetLoader } from './AssetLoader.js';
+import { buildInstancedGltfProp } from './GltfInstancer.js';
+
+interface PropPlacementBatch {
+  url: string;
+  targetHeight: number;
+  transforms: THREE.Matrix4[];
+}
 
 export class TrackBuilder {
   public readonly group = new THREE.Group();
   private geometries: THREE.BufferGeometry[] = [];
   private materials: THREE.Material[] = [];
   private textures: THREE.Texture[] = [];
+  private asyncDisposables: Array<() => void> = [];
+  private disposed = false;
 
   constructor(
     private track: TrackGeometryData,
@@ -880,38 +890,188 @@ export class TrackBuilder {
     pylons.instanceMatrix.needsUpdate = true;
     this.group.add(pylons);
 
-    // 2. Stylized Monoliths / Cliffs / Towers outside the track (InstancedMesh)
-    const propCount = quality === 'low' ? 28 : quality === 'medium' ? 54 : 80;
-    const propGeo =
-      this.track.theme.sceneryKind === 'canyon'
-        ? this.trackGeo(new THREE.ConeGeometry(8, 22, 5))
-        : this.trackGeo(new THREE.BoxGeometry(10, 26, 10));
-    const propMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: this.track.theme.sceneryKind === 'canyon' ? '#3a302c' : '#1b212e',
-        roughness: 0.85,
-        metalness: 0.1
-      })
-    );
-    const props = new THREE.InstancedMesh(propGeo, propMat, propCount);
-    props.castShadow = false;
+    // 2. Real 3D-modeled GLB world scenery (GPU-instanced per model asset)
+    this.buildRealWorldScenery(quality);
+  }
 
-    for (let i = 0; i < propCount; i++) {
-      const sp = samples[Math.floor((i / propCount) * samples.length)];
-      const side = i % 2 === 0 ? 1 : -1;
-      const dist = halfW + 24 + ((i * 19) % 45);
-      const hScale = 0.65 + ((i * 37) % 100) / 70;
-      dummy.position.set(sp.x + sp.nx * side * dist, sp.y + 11 * hScale - 2, sp.z + sp.nz * side * dist);
-      dummy.rotation.set(0, (i * 0.7) % Math.PI, 0);
-      dummy.scale.set(0.8 + (i % 3) * 0.3, hScale, 0.8 + (i % 2) * 0.4);
-      dummy.updateMatrix();
-      props.setMatrixAt(i, dummy.matrix);
+  private isSafePropSpot(px: number, pz: number, minClearance: number): boolean {
+    const minSq = minClearance * minClearance;
+    const samples = this.track.samples;
+    for (let i = 0; i < samples.length; i += 2) {
+      const sp = samples[i];
+      const dx = px - sp.x;
+      const dz = pz - sp.z;
+      if (dx * dx + dz * dz < minSq) return false;
     }
-    props.instanceMatrix.needsUpdate = true;
-    this.group.add(props);
+    return true;
+  }
+
+  private buildRealWorldScenery(quality: QualityPreset): void {
+    const samples = this.track.samples;
+    const halfW = this.track.width * 0.5;
+    const densityScale = quality === 'low' ? 0.5 : quality === 'medium' ? 0.78 : 1.0;
+    const kind = this.track.theme.sceneryKind;
+    const dummy = new THREE.Object3D();
+
+    const makeMatrix = (
+      x: number,
+      y: number,
+      z: number,
+      yaw: number,
+      scale = 1
+    ): THREE.Matrix4 => {
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      return dummy.matrix.clone();
+    };
+
+    const batches: PropPlacementBatch[] = [];
+    const addBatch = (url: string, targetHeight: number) => {
+      const b: PropPlacementBatch = { url, targetHeight, transforms: [] };
+      batches.push(b);
+      return b;
+    };
+
+    // Paddock tents & pit garages flanking Start/Finish straight
+    const tentsBatch = addBatch('/models/env/decoration-tents.glb', 6.5);
+    const garageBatch = addBatch('/models/env/building-garage.glb', 9.5);
+    for (const sFrac of [0.95, 0.985, 0.02]) {
+      const sp = sampleTrackAtS(this.track, sFrac * this.track.length);
+      const yaw = Math.atan2(sp.tx, sp.tz);
+      for (const side of [-1, 1]) {
+        const dist = halfW + 10.5;
+        const px = sp.x + sp.nx * side * dist;
+        const pz = sp.z + sp.nz * side * dist;
+        if (this.isSafePropSpot(px, pz, halfW + 6.5)) {
+          if (sFrac === 0.985) {
+            garageBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
+          } else {
+            tentsBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
+          }
+        }
+      }
+    }
+
+    if (kind === 'gridway') {
+      // Midnight Gridway: Dense Downtown Street-Racing Skyline
+      const bSpecs = [
+        { batch: addBatch('/models/env/office-tower.glb', 26), clearance: halfW + 11 },
+        { batch: addBatch('/models/env/hotel.glb', 21), clearance: halfW + 10 },
+        { batch: addBatch('/models/env/shopping.glb', 15), clearance: halfW + 11 },
+        { batch: addBatch('/models/env/building-small-a.glb', 12), clearance: halfW + 9 },
+        { batch: addBatch('/models/env/building-small-b.glb', 14), clearance: halfW + 9 },
+        { batch: addBatch('/models/env/building-small-c.glb', 16), clearance: halfW + 9 },
+        { batch: addBatch('/models/env/building-small-d.glb', 13), clearance: halfW + 9 }
+      ];
+      const treesBatch = addBatch('/models/env/grass-trees.glb', 7);
+
+      const count = Math.round(52 * densityScale);
+      for (let i = 0; i < count; i++) {
+        const sIdx = Math.floor(((i + 0.5) / count) * samples.length) % samples.length;
+        const sp = samples[sIdx];
+        const yaw = Math.atan2(sp.tx, sp.tz);
+        const side = i % 2 === 0 ? 1 : -1;
+        const spec = bSpecs[i % bSpecs.length];
+        const dist = halfW + 16 + ((i * 11) % 18);
+        const px = sp.x + sp.nx * side * dist;
+        const pz = sp.z + sp.nz * side * dist;
+        if (this.isSafePropSpot(px, pz, spec.clearance)) {
+          const s = 0.85 + ((i * 17) % 5) * 0.1;
+          spec.batch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2), s));
+        }
+
+        const treeDist = halfW + 9.5;
+        const tx = sp.x - sp.nx * side * treeDist;
+        const tz = sp.z - sp.nz * side * treeDist;
+        if (i % 2 === 0 && this.isSafePropSpot(tx, tz, halfW + 6.5)) {
+          treesBatch.transforms.push(makeMatrix(tx, -0.35, tz, (i * 1.3) % Math.PI));
+        }
+      }
+    } else if (kind === 'canyon') {
+      // Apex Canyon: Dense Alpine Pines, Forest Clusters & Summit Wind Turbines
+      const pineBatch = addBatch('/models/env/alpine-pine.glb', 14);
+      const tallTreeBatch = addBatch('/models/env/grass-trees-tall.glb', 11);
+      const forestBatch = addBatch('/models/env/decoration-forest.glb', 12);
+      const turbineBatch = addBatch('/models/env/wind-turbine.glb', 26);
+
+      const count = Math.round(64 * densityScale);
+      for (let i = 0; i < count; i++) {
+        const sIdx = Math.floor(((i + 0.3) / count) * samples.length) % samples.length;
+        const sp = samples[sIdx];
+        const side = i % 2 === 0 ? 1 : -1;
+        const dist = halfW + 13 + ((i * 13) % 26);
+        const px = sp.x + sp.nx * side * dist;
+        const pz = sp.z + sp.nz * side * dist;
+        if (!this.isSafePropSpot(px, pz, halfW + 8)) continue;
+
+        const rot = (i * 0.9) % (Math.PI * 2);
+        const scale = 0.85 + ((i * 23) % 6) * 0.12;
+        if (i % 9 === 0) {
+          turbineBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, rot, 1));
+        } else if (i % 3 === 0) {
+          forestBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, rot, scale));
+        } else if (i % 2 === 0) {
+          pineBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, rot, scale));
+        } else {
+          tallTreeBatch.transforms.push(makeMatrix(px, sp.y - 0.35, pz, rot, scale));
+        }
+      }
+    } else {
+      // Sunset Harbor: Coastal Wind Turbines, Hotels, Harbor Boats & Forest Clusters
+      const turbineBatch = addBatch('/models/env/wind-turbine.glb', 27);
+      const hotelBatch = addBatch('/models/env/hotel.glb', 20);
+      const smallABatch = addBatch('/models/env/building-small-a.glb', 12);
+      const smallCBatch = addBatch('/models/env/building-small-c.glb', 15);
+      const forestBatch = addBatch('/models/env/decoration-forest.glb', 11);
+      const boatBatch = addBatch('/models/env/harbor-boat.glb', 5.5);
+
+      const count = Math.round(52 * densityScale);
+      for (let i = 0; i < count; i++) {
+        const sIdx = Math.floor(((i + 0.4) / count) * samples.length) % samples.length;
+        const sp = samples[sIdx];
+        const yaw = Math.atan2(sp.tx, sp.tz);
+        const side = i % 2 === 0 ? 1 : -1;
+        const dist = halfW + 15 + ((i * 17) % 24);
+        const px = sp.x + sp.nx * side * dist;
+        const pz = sp.z + sp.nz * side * dist;
+        if (!this.isSafePropSpot(px, pz, halfW + 9.5)) continue;
+
+        if (i % 8 === 0) {
+          turbineBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw, 1));
+        } else if (i % 7 === 0) {
+          boatBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + 0.4, 1.2));
+        } else if (i % 5 === 0) {
+          hotelBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
+        } else if (i % 3 === 0) {
+          smallABatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
+        } else if (i % 2 === 0) {
+          smallCBatch.transforms.push(makeMatrix(px, -0.35, pz, yaw + (side === 1 ? -Math.PI / 2 : Math.PI / 2)));
+        } else {
+          forestBatch.transforms.push(makeMatrix(px, -0.35, pz, (i * 1.1) % Math.PI));
+        }
+      }
+    }
+
+    for (const batch of batches) {
+      if (batch.transforms.length === 0) continue;
+      void sharedAssetLoader.loadDracoModel(batch.url).then((scene) => {
+        if (!scene || this.disposed) return;
+        const instanced = buildInstancedGltfProp(scene, batch.transforms, batch.targetHeight);
+        this.group.add(instanced.group);
+        this.asyncDisposables.push(() => {
+          this.group.remove(instanced.group);
+          instanced.dispose();
+        });
+      });
+    }
   }
 
   dispose(): void {
+    this.disposed = true;
+    for (const fn of this.asyncDisposables) fn();
+    this.asyncDisposables = [];
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
     for (const t of this.textures) t.dispose();

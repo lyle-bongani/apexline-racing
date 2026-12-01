@@ -1,6 +1,7 @@
 import './styles.css';
 import type { LobbyState, QualityPreset } from '@apexline/shared';
 import { AudioEngine } from './engine/AudioEngine.js';
+import { sharedAssetLoader } from './engine/AssetLoader.js';
 import { GameScene } from './engine/GameScene.js';
 import { SpeedLinesOverlay } from './engine/SpeedLinesOverlay.js';
 import { SocketClient, getApiBaseUrl } from './net/socketClient.js';
@@ -20,6 +21,7 @@ window.addEventListener('keydown', unlockAudio, { once: true });
 
 const gameScene = new GameScene(canvas);
 const socket = new SocketClient();
+sharedAssetLoader.preload(['/models/ferrari.glb']);
 
 let currentLobby: LobbyState | null = null;
 let localSlot = 0;
