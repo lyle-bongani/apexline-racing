@@ -17,7 +17,9 @@ export class AudioEngine {
 
   private oscA: OscillatorNode | null = null;
   private oscB: OscillatorNode | null = null;
+  private oscC: OscillatorNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
+  private shaperNode: WaveShaperNode | null = null;
   private engineGain: GainNode | null = null;
 
   private noiseBuffer: AudioBuffer | null = null;
@@ -26,6 +28,13 @@ export class AudioEngine {
   private tireGain: GainNode | null = null;
   private nitroFilter: BiquadFilterNode | null = null;
   private nitroGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+
+  private lastGear = 0;
+  private wasBoosting = false;
+  private lastUpshiftTime = -1;
+  private upshiftBarkUntil = 0;
 
   private initialized = false;
   private disposed = false;
@@ -80,11 +89,23 @@ export class AudioEngine {
       masterGain.connect(compressor);
       this.masterGain = masterGain;
 
-      // Engine synth: dual detuned sawtooth + triangle -> lowpass filter -> engine gain -> master gain
+      // Engine synth: 3-oscillator V8/V10 harmonic stack -> lowpass filter -> soft-clipper -> engine gain -> master gain
       const engineFilter = ctx.createBiquadFilter();
       engineFilter.type = 'lowpass';
       engineFilter.frequency.value = 260;
       engineFilter.Q.value = 2.6;
+
+      const shaperNode = ctx.createWaveShaper();
+      const curveSamples = 512;
+      const curve = new Float32Array(curveSamples);
+      const drive = 2.4;
+      const norm = Math.tanh(drive);
+      for (let i = 0; i < curveSamples; i++) {
+        const x = (i * 2) / (curveSamples - 1) - 1;
+        curve[i] = Math.tanh(x * drive) / norm;
+      }
+      shaperNode.curve = curve;
+      shaperNode.oversample = 'none';
 
       const engineGain = ctx.createGain();
       engineGain.gain.value = 0;
@@ -98,20 +119,30 @@ export class AudioEngine {
       oscB.frequency.value = 26.2;
       oscB.detune.value = 8;
 
+      const oscC = ctx.createOscillator();
+      oscC.type = 'sawtooth';
+      oscC.frequency.value = 78;
+      oscC.detune.value = -6;
+
       oscA.connect(engineFilter);
       oscB.connect(engineFilter);
-      engineFilter.connect(engineGain);
+      oscC.connect(engineFilter);
+      engineFilter.connect(shaperNode);
+      shaperNode.connect(engineGain);
       engineGain.connect(masterGain);
 
       oscA.start();
       oscB.start();
+      oscC.start();
 
       this.oscA = oscA;
       this.oscB = oscB;
+      this.oscC = oscC;
       this.engineFilter = engineFilter;
+      this.shaperNode = shaperNode;
       this.engineGain = engineGain;
 
-      // Shared white-noise buffer feeding tire screech & nitro roar
+      // Shared white-noise buffer feeding tire screech, nitro roar & wind rush
       const sampleRate = ctx.sampleRate;
       const frameCount = Math.max(1, Math.floor(sampleRate * 2));
       const noiseBuffer = ctx.createBuffer(1, frameCount, sampleRate);
@@ -141,6 +172,14 @@ export class AudioEngine {
       const nitroGain = ctx.createGain();
       nitroGain.gain.value = 0;
 
+      const windFilter = ctx.createBiquadFilter();
+      windFilter.type = 'highpass';
+      windFilter.frequency.value = 950;
+      windFilter.Q.value = 0.7;
+
+      const windGain = ctx.createGain();
+      windGain.gain.value = 0;
+
       noiseSource.connect(tireFilter);
       tireFilter.connect(tireGain);
       tireGain.connect(masterGain);
@@ -149,6 +188,10 @@ export class AudioEngine {
       nitroFilter.connect(nitroGain);
       nitroGain.connect(masterGain);
 
+      noiseSource.connect(windFilter);
+      windFilter.connect(windGain);
+      windGain.connect(masterGain);
+
       noiseSource.start();
 
       this.noiseSource = noiseSource;
@@ -156,6 +199,8 @@ export class AudioEngine {
       this.tireGain = tireGain;
       this.nitroFilter = nitroFilter;
       this.nitroGain = nitroGain;
+      this.windFilter = windFilter;
+      this.windGain = windGain;
       this.initialized = true;
     }
 
@@ -192,12 +237,16 @@ export class AudioEngine {
       this.ctx.state !== 'running' ||
       !this.oscA ||
       !this.oscB ||
+      !this.oscC ||
       !this.engineFilter ||
+      !this.shaperNode ||
       !this.engineGain ||
       !this.tireFilter ||
       !this.tireGain ||
       !this.nitroFilter ||
-      !this.nitroGain
+      !this.nitroGain ||
+      !this.windFilter ||
+      !this.windGain
     ) {
       return;
     }
@@ -208,6 +257,10 @@ export class AudioEngine {
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
       this.tireGain.gain.setTargetAtTime(0, now, 0.06);
       this.nitroGain.gain.setTargetAtTime(0, now, 0.08);
+      this.windGain.gain.setTargetAtTime(0, now, 0.08);
+      this.lastGear = 0;
+      this.wasBoosting = false;
+      this.upshiftBarkUntil = 0;
       return;
     }
 
@@ -220,6 +273,21 @@ export class AudioEngine {
         gear = i;
         break;
       }
+    }
+
+    // Detect gear upshift with cooldown -> exhaust crackle/pop + brief filter bark
+    if (gear > this.lastGear && speed > 40 && now - this.lastUpshiftTime > 0.22) {
+      this.lastUpshiftTime = now;
+      this.upshiftBarkUntil = now + 0.075;
+      if (!this.muted) {
+        this.triggerNoiseBurst('lowpass', 620, 1.8, now, 0.055, 0.14);
+      }
+    }
+
+    // Detect Nitro ignition edge -> punchy low thump + brief burst
+    if (boosting && !this.wasBoosting && !this.muted) {
+      this.triggerTone('sine', 135, 48, now, 0.18, 0.28);
+      this.triggerNoiseBurst('bandpass', 420, 1.4, now, 0.09, 0.16);
     }
 
     const lowSpeed = GEAR_THRESHOLDS[gear];
@@ -237,10 +305,14 @@ export class AudioEngine {
     const baseFreq = 46 + rpm * (130 + gear * 7.5);
     this.oscA.frequency.setTargetAtTime(baseFreq, now, 0.045);
     this.oscB.frequency.setTargetAtTime(baseFreq * 0.503, now, 0.045);
+    this.oscC.frequency.setTargetAtTime(baseFreq * 1.5, now, 0.045);
+
+    const barkActive = now < this.upshiftBarkUntil;
+    const barkOffset = barkActive ? ((this.upshiftBarkUntil - now) / 0.075) * 900 : 0;
     this.engineFilter.frequency.setTargetAtTime(
-      240 + rpm * 1550 + (boosting ? 520 : 0),
+      240 + rpm * 1550 + (boosting ? 520 : 0) + barkOffset,
       now,
-      0.05
+      barkActive ? 0.015 : 0.05
     );
     this.engineGain.gain.setTargetAtTime(0.075 + Math.min(1, rpm) * 0.105, now, 0.06);
 
@@ -260,6 +332,18 @@ export class AudioEngine {
       0.06
     );
     this.nitroGain.gain.setTargetAtTime(nitroTarget, now, boosting ? 0.04 : 0.09);
+
+    // Speed-scaled highpass wind rush above 220 km/h
+    if (speed > 220) {
+      const windFactor = Math.min(1, (speed - 220) / 170);
+      this.windFilter.frequency.setTargetAtTime(900 + windFactor * 1100, now, 0.06);
+      this.windGain.gain.setTargetAtTime(windFactor * windFactor * 0.11, now, 0.08);
+    } else {
+      this.windGain.gain.setTargetAtTime(0, now, 0.08);
+    }
+
+    this.lastGear = gear;
+    this.wasBoosting = boosting;
   }
 
   public playCountdown(seconds: number): void {
@@ -449,6 +533,7 @@ export class AudioEngine {
 
     stopNode(this.oscA);
     stopNode(this.oscB);
+    stopNode(this.oscC);
     stopNode(this.noiseSource);
 
     const disconnectNode = (node: AudioNode | null): void => {
@@ -461,26 +546,37 @@ export class AudioEngine {
     };
 
     disconnectNode(this.engineFilter);
+    disconnectNode(this.shaperNode);
     disconnectNode(this.engineGain);
     disconnectNode(this.tireFilter);
     disconnectNode(this.tireGain);
     disconnectNode(this.nitroFilter);
     disconnectNode(this.nitroGain);
+    disconnectNode(this.windFilter);
+    disconnectNode(this.windGain);
     disconnectNode(this.masterGain);
     disconnectNode(this.compressor);
 
     this.oscA = null;
     this.oscB = null;
+    this.oscC = null;
     this.noiseSource = null;
     this.noiseBuffer = null;
     this.engineFilter = null;
+    this.shaperNode = null;
     this.engineGain = null;
     this.tireFilter = null;
     this.tireGain = null;
     this.nitroFilter = null;
     this.nitroGain = null;
+    this.windFilter = null;
+    this.windGain = null;
     this.masterGain = null;
     this.compressor = null;
+    this.lastGear = 0;
+    this.wasBoosting = false;
+    this.lastUpshiftTime = -1;
+    this.upshiftBarkUntil = 0;
 
     if (this.ctx) {
       const ctx = this.ctx;

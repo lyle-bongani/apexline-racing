@@ -38,6 +38,12 @@ const SVG_SOUND_ON =
 const SVG_SOUND_OFF =
   '<svg class="icon-muted" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
 
+const SVG_PODIUM_TROPHY =
+  '<svg class="podium-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>';
+
+const SVG_PODIUM_MEDAL =
+  '<svg class="podium-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.21 15 2.66 7.14a2 2 0 0 1 .13-2.2L4.4 2.8A2 2 0 0 1 6 2h12a2 2 0 0 1 1.6.8l1.6 2.14a2 2 0 0 1 .14 2.2L16.79 15"/><path d="M11 12 5.12 2.2"/><path d="m13 12 5.88-9.8"/><path d="M8 7h8"/><circle cx="12" cy="17" r="5"/><path d="M12 18v-2h-.5"/></svg>';
+
 function buildGaugeTicks(): string {
   const cx = 92;
   const cy = 78;
@@ -79,6 +85,9 @@ export class RaceHud {
   private mapOx = 0;
   private mapOy = 0;
   private mapMinZ = 0;
+  private startHeadingRad = 0;
+  private readonly carTrackers = new Map<number, { x: number; z: number; angle: number }>();
+  private readonly slotColors = new Map<number, string>();
 
   // Cached DOM refs for zero-thrash updates
   private rankNumEl!: HTMLElement;
@@ -128,6 +137,7 @@ export class RaceHud {
   private lastSpeedDash = '';
   private lastRpmDash = '';
   private lastRedline = false;
+  private lastCardRedline = false;
   private lastNitro = -1;
   private lastNitroLit = -1;
   private lastBoosting = false;
@@ -138,6 +148,7 @@ export class RaceHud {
   private quality: QualityPreset = 'medium';
   private totalLaps = 3;
   private totalRacers = 1;
+  private localSlot = 0;
   private isHost = false;
   private slots: LobbyState['slots'] = [];
   private eventClearTimer: number | null = null;
@@ -364,7 +375,13 @@ export class RaceHud {
     this.totalLaps = lobby.totalLaps;
     this.totalRacers = lobby.slots.length;
     this.slots = lobby.slots;
+    this.localSlot = localSlot;
     this.isHost = lobby.slots.find((s) => s.slot === localSlot)?.isHost ?? false;
+    this.slotColors.clear();
+    for (const s of lobby.slots) {
+      this.slotColors.set(s.slot, s.color);
+    }
+    this.carTrackers.clear();
     this.clearCenterOverlay();
   }
 
@@ -410,14 +427,28 @@ export class RaceHud {
         const slot = this.slots.find((s) => s.slot === car.slot);
         const timeText =
           car.finishTimeMs !== null ? `${(car.finishTimeMs / 1000).toFixed(2)}s` : 'Racing';
+        const podiumClass =
+          i === 0 ? ' podium-card is-p1' : i === 1 ? ' podium-card is-p2' : i === 2 ? ' podium-card is-p3' : '';
+        const iconHtml =
+          i === 0
+            ? `<span class="podium-emblem is-p1">${SVG_PODIUM_TROPHY}</span>`
+            : i === 1
+              ? `<span class="podium-emblem is-p2">${SVG_PODIUM_MEDAL}</span>`
+              : i === 2
+                ? `<span class="podium-emblem is-p3">${SVG_PODIUM_MEDAL}</span>`
+                : '';
+        const rankLabel = i < 3 ? `P${i + 1}` : `#${i + 1}`;
+        const youBadge = car.slot === this.localSlot ? '<span class="badge you-badge">YOU</span>' : '';
         return `
-          <div class="standing-row">
-            <div style="display:flex;align-items:center;gap:10px;">
-              <span class="display-font tabular" style="font-size:22px;font-weight:800;color:var(--amber);">#${i + 1}</span>
+          <div class="standing-row${podiumClass}">
+            <div class="standing-left">
+              ${iconHtml}
+              <span class="standing-rank display-font tabular">${rankLabel}</span>
               <span class="swatch" style="background:${slot?.color ?? '#E5A93C'};height:18px;"></span>
-              <span style="font-weight:600;">${slot?.name ?? `Player ${car.slot + 1}`}</span>
+              <span class="standing-name">${slot?.name ?? `Player ${car.slot + 1}`}</span>
+              ${youBadge}
             </div>
-            <span class="tabular" style="color:var(--ink-muted);font-weight:600;">${timeText}</span>
+            <span class="standing-time tabular">${timeText}</span>
           </div>
         `;
       })
@@ -444,7 +475,10 @@ export class RaceHud {
     this.centerEl.innerHTML = `
       <div class="podium-modal">
         <div class="panel-header">
-          <h2 class="panel-title">Race Complete</h2>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span class="podium-header-icon">${SVG_PODIUM_TROPHY}</span>
+            <h2 class="panel-title">Race Complete</h2>
+          </div>
           <span class="badge host">${this.totalLaps} Laps</span>
         </div>
         <div class="standings-list">${rows}</div>
@@ -561,7 +595,7 @@ export class RaceHud {
           statusKey === 'boost'
             ? 'NITRO SURGE'
             : statusKey === 'drift'
-              ? 'DRIFTING +NITRO'
+              ? 'DRIFT +NITRO'
               : 'SHIELD ACTIVE';
         this.driftPillEl.className = `status-pill visible is-${statusKey}`;
         this.driftPillEl.setAttribute('aria-hidden', 'false');
@@ -620,6 +654,13 @@ export class RaceHud {
       this.rpmArcEl.classList.toggle('redline', isRedline);
       this.gearEl.classList.toggle('redline', isRedline);
     }
+
+    const isCardRedline = kmh >= 265 || isRedline;
+    if (isCardRedline !== this.lastCardRedline) {
+      this.lastCardRedline = isCardRedline;
+      this.speedoCardEl.classList.toggle('redline', isCardRedline);
+      this.speedEl.classList.toggle('redline', isCardRedline);
+    }
   }
 
   private syncNitroSegments(nitroPct: number): void {
@@ -638,6 +679,7 @@ export class RaceHud {
     const h = this.minimapCacheCanvas.height;
     const ctx = this.minimapCacheCtx;
     ctx.clearRect(0, 0, w, h);
+    if (track.samples.length === 0) return;
 
     let minX = Infinity;
     let maxX = -Infinity;
@@ -658,17 +700,73 @@ export class RaceHud {
     this.mapOx = (w - (maxX - minX) * this.mapScale) * 0.5;
     this.mapOy = (h - (maxZ - minZ) * this.mapScale) * 0.5;
 
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    track.samples.forEach((sp, idx) => {
+    for (let i = 0; i < track.samples.length; i++) {
+      const sp = track.samples[i];
       const px = this.mapOx + (sp.x - this.mapMinX) * this.mapScale;
       const py = this.mapOy + (sp.z - this.mapMinZ) * this.mapScale;
-      if (idx === 0) ctx.moveTo(px, py);
+      if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
-    });
+    }
     ctx.closePath();
-    ctx.strokeStyle = 'rgba(232, 233, 244, 0.34)';
-    ctx.lineWidth = 4;
+
+    // Sharper double-outline road ribbon: dark casing -> shoulder -> groove -> bright core
+    ctx.strokeStyle = 'rgba(7, 9, 14, 0.96)';
+    ctx.lineWidth = 8.5;
     ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(166, 171, 184, 0.42)';
+    ctx.lineWidth = 5.8;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(18, 22, 30, 0.92)';
+    ctx.lineWidth = 4.2;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(232, 233, 244, 0.78)';
+    ctx.lineWidth = 2.3;
+    ctx.stroke();
+
+    // Accent finish-line perpendicular tick at sample 0
+    if (track.samples.length >= 2) {
+      const s0 = track.samples[0];
+      const s1 = track.samples[1];
+      const sPrev = track.samples[track.samples.length - 1];
+      const p0x = this.mapOx + (s0.x - this.mapMinX) * this.mapScale;
+      const p0y = this.mapOy + (s0.z - this.mapMinZ) * this.mapScale;
+      const p1x = this.mapOx + (s1.x - this.mapMinX) * this.mapScale;
+      const p1y = this.mapOy + (s1.z - this.mapMinZ) * this.mapScale;
+      const pPrevX = this.mapOx + (sPrev.x - this.mapMinX) * this.mapScale;
+      const pPrevY = this.mapOy + (sPrev.z - this.mapMinZ) * this.mapScale;
+
+      let tx = p1x - pPrevX;
+      let ty = p1y - pPrevY;
+      let len = Math.hypot(tx, ty);
+      if (len < 1e-4) {
+        tx = p1x - p0x;
+        ty = p1y - p0y;
+        len = Math.hypot(tx, ty) || 1;
+      }
+      const ux = tx / len;
+      const uy = ty / len;
+      const nx = -uy;
+      const ny = ux;
+      this.startHeadingRad = Math.atan2(uy, ux);
+
+      const tickHalf = 5.5;
+      ctx.beginPath();
+      ctx.moveTo(p0x - nx * tickHalf, p0y - ny * tickHalf);
+      ctx.lineTo(p0x + nx * tickHalf, p0y + ny * tickHalf);
+      ctx.strokeStyle = 'rgba(7, 9, 14, 0.96)';
+      ctx.lineWidth = 4.2;
+      ctx.stroke();
+
+      ctx.strokeStyle = '#E5A93C';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
   }
 
   private drawMinimap(track: TrackGeometryData, cars: VehicleNetState[], localSlot: number): void {
@@ -680,19 +778,79 @@ export class RaceHud {
     ctx.clearRect(0, 0, this.minimapCanvas.width, this.minimapCanvas.height);
     ctx.drawImage(this.minimapCacheCanvas, 0, 0);
 
-    for (const c of cars) {
-      const slot = this.slots.find((s) => s.slot === c.slot);
+    let localCar: VehicleNetState | null = null;
+    let localAngle = this.startHeadingRad;
+
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      let tracker = this.carTrackers.get(c.slot);
+      if (!tracker) {
+        tracker = { x: c.x, z: c.z, angle: this.startHeadingRad };
+        this.carTrackers.set(c.slot, tracker);
+      } else {
+        const dx = c.x - tracker.x;
+        const dz = c.z - tracker.z;
+        if (dx * dx + dz * dz > 0.09) {
+          tracker.angle = Math.atan2(dz, dx);
+          tracker.x = c.x;
+          tracker.z = c.z;
+        }
+      }
+
+      if (c.slot === localSlot) {
+        localCar = c;
+        localAngle = tracker.angle;
+        continue;
+      }
+
       const px = this.mapOx + (c.x - this.mapMinX) * this.mapScale;
       const py = this.mapOy + (c.z - this.mapMinZ) * this.mapScale;
+      const color = this.slotColors.get(c.slot) ?? '#A6ABB8';
+
       ctx.beginPath();
-      ctx.arc(px, py, c.slot === localSlot ? 4.5 : 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = slot?.color ?? '#E5A93C';
+      ctx.arc(px, py, 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(7, 9, 14, 0.92)';
       ctx.fill();
-      if (c.slot === localSlot) {
-        ctx.strokeStyle = '#E8E9F4';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
+
+      ctx.beginPath();
+      ctx.arc(px, py, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+
+    if (localCar) {
+      const px = this.mapOx + (localCar.x - this.mapMinX) * this.mapScale;
+      const py = this.mapOy + (localCar.z - this.mapMinZ) * this.mapScale;
+      const localColor = this.slotColors.get(localCar.slot) ?? '#E5A93C';
+
+      // Crisp outer ring over other dots
+      ctx.beginPath();
+      ctx.arc(px, py, 6.8, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(7, 9, 14, 0.92)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Directional chevron/triangle
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(localAngle);
+      ctx.beginPath();
+      ctx.moveTo(5.4, 0);
+      ctx.lineTo(-3.4, 3.4);
+      ctx.lineTo(-1.8, 0);
+      ctx.lineTo(-3.4, -3.4);
+      ctx.closePath();
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(7, 9, 14, 0.96)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = localColor;
+      ctx.fill();
+      ctx.restore();
     }
   }
 

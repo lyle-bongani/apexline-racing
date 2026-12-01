@@ -254,26 +254,26 @@ export class TrackBuilder {
     const tmp = new THREE.Color();
 
     if (kind === 'harbor') {
-      // Amber-to-plum dusk
+      // Far Cry 6 golden-hour horizon
       cGround.set('#1a1423');
-      cHorizon.set('#e5864b');
-      cMid.set('#743c60');
-      cZenith.set('#1f1635');
-      cSunWarm.set('#ffb870');
+      cHorizon.set('#F4944E');
+      cMid.set('#613A6C');
+      cZenith.set('#1B1733');
+      cSunWarm.set('#FFC27A');
     } else if (kind === 'canyon') {
-      // Warm-ochre-to-slate alpine
+      // Far Cry 5 Montana alpine golden hour
       cGround.set('#221f1e');
-      cHorizon.set('#d99b5c');
-      cMid.set('#5c748c');
-      cZenith.set('#1d2c3f');
-      cSunWarm.set('#ffcf8c');
+      cHorizon.set('#E69E56');
+      cMid.set('#4C6B8A');
+      cZenith.set('#16263A');
+      cSunWarm.set('#FFE0A3');
     } else {
-      // Deep indigo-to-horizon-cyan midnight
+      // NFS Heat electric midnight skyline
       cGround.set('#0c1018');
-      cHorizon.set('#238eb3');
-      cMid.set('#182854');
-      cZenith.set('#0a0f24');
-      cSunWarm.set('#5cd6ff');
+      cHorizon.set('#1EAAD4');
+      cMid.set('#152350');
+      cZenith.set('#090E1F');
+      cSunWarm.set('#68E0FF');
     }
 
     for (let i = 0; i < pos.count; i++) {
@@ -476,11 +476,15 @@ export class TrackBuilder {
     roadGeo.setIndex(roadIndices);
     roadGeo.computeVertexNormals();
 
+    const kind = this.track.theme.sceneryKind;
+    const roadRoughness = kind === 'gridway' ? 0.36 : kind === 'harbor' ? 0.48 : 0.64;
+    const roadMetalness = kind === 'gridway' ? 0.30 : kind === 'harbor' ? 0.22 : 0.14;
+
     const roadMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: this.createAsphaltTexture(),
-        roughness: 0.66,
-        metalness: 0.16
+        roughness: roadRoughness,
+        metalness: roadMetalness
       })
     );
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -677,7 +681,7 @@ export class TrackBuilder {
       new THREE.MeshStandardMaterial({
         map: padTex,
         emissive: '#38BDF8',
-        emissiveIntensity: 0.6,
+        emissiveIntensity: 0.85,
         roughness: 0.3
       })
     );
@@ -729,7 +733,7 @@ export class TrackBuilder {
       new THREE.MeshStandardMaterial({
         color: '#1b202b',
         emissive: this.track.theme.accentHex,
-        emissiveIntensity: 1.45,
+        emissiveIntensity: 1.75,
         roughness: 0.25
       })
     );

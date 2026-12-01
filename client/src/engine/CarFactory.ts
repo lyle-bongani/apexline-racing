@@ -2,6 +2,17 @@ import * as THREE from 'three';
 import type { VehicleNetState } from '@apexline/shared';
 import { sharedAssetLoader } from './AssetLoader.js';
 
+// Pre-allocated colors & state trackers for zero-allocation per-frame updates
+const FLAME_OUTER_AMBER = new THREE.Color('#FF8C24');
+const FLAME_OUTER_CYAN = new THREE.Color('#22D3EE');
+const FLAME_CORE_WHITE = new THREE.Color('#FFFFFF');
+const FLAME_CORE_CYAN = new THREE.Color('#B8F4FF');
+const UNDERGLOW_CYAN = new THREE.Color('#22D3EE');
+const UNDERGLOW_AMBER = new THREE.Color('#FF9F1C');
+const tempUnderglowColor = new THREE.Color();
+const prevCarSpeeds = new WeakMap<CarVisualInstance, number>();
+const baseUnderglowColors = new WeakMap<THREE.MeshBasicMaterial, THREE.Color>();
+
 export interface CarVisualInstance {
   root: THREE.Group;
   bodyGroup: THREE.Group;
@@ -143,8 +154,9 @@ export class CarFactory {
 
     const paintMat = new THREE.MeshStandardMaterial({
       color: colorHex,
-      roughness: 0.24,
-      metalness: 0.62
+      roughness: 0.16,
+      metalness: 0.72,
+      envMapIntensity: 1.35
     });
     const darkTrimMat = new THREE.MeshStandardMaterial({
       color: '#171b23',
@@ -157,15 +169,17 @@ export class CarFactory {
       metalness: 0.82
     });
     const glassMat = new THREE.MeshStandardMaterial({
-      color: '#0a0f18',
-      roughness: 0.09,
-      metalness: 0.92
+      color: '#070b12',
+      roughness: 0.06,
+      metalness: 0.94,
+      envMapIntensity: 1.45
     });
     const tailLightMat = new THREE.MeshStandardMaterial({
       color: '#FF3B5C',
-      emissive: '#FF3B5C',
-      emissiveIntensity: 0.55,
-      roughness: 0.25
+      emissive: '#FF2A4D',
+      emissiveIntensity: 0.9,
+      roughness: 0.18,
+      metalness: 0.25
     });
     const headLightMat = new THREE.MeshStandardMaterial({
       color: '#F1F5FF',
@@ -175,14 +189,14 @@ export class CarFactory {
     const outerFlameMat = new THREE.MeshBasicMaterial({
       color: '#FF8C24',
       transparent: true,
-      opacity: 0.74,
+      opacity: 0.78,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
     const innerFlameMat = new THREE.MeshBasicMaterial({
-      color: '#7CE8FF',
+      color: '#FFFFFF',
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
@@ -192,10 +206,11 @@ export class CarFactory {
       map: underglowTex,
       color: colorHex,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.18,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
+    baseUnderglowColors.set(underglowMat, new THREE.Color(colorHex));
     const shieldMat = new THREE.MeshBasicMaterial({
       color: '#38BDF8',
       wireframe: true,
@@ -583,12 +598,14 @@ export class CarFactory {
       const bodyPbrMat = new THREE.MeshStandardMaterial({
         color: colorHex,
         metalness: 0.72,
-        roughness: 0.22
+        roughness: 0.16,
+        envMapIntensity: 1.35
       });
       const ferrariGlassMat = new THREE.MeshStandardMaterial({
-        color: '#0c121d',
-        metalness: 0.9,
-        roughness: 0.12
+        color: '#070b12',
+        metalness: 0.94,
+        roughness: 0.06,
+        envMapIntensity: 1.45
       });
       asyncDisposablesMat.push(bodyPbrMat, ferrariGlassMat);
 
@@ -668,28 +685,83 @@ export class CarFactory {
     }
 
     // Brake & drift full-width tail-light bar
-    inst.tailLightMat.emissiveIntensity = isBraking || state.drifting ? 2.6 : 0.48;
+    const prevSpeed = prevCarSpeeds.get(inst);
+    const isDecelerating =
+      isBraking ||
+      (prevSpeed !== undefined && prevSpeed - state.speed > Math.max(0.35, 12 * dt));
+    prevCarSpeeds.set(inst, state.speed);
+    inst.tailLightMat.emissiveIntensity = isDecelerating || state.drifting ? 2.8 : 0.9;
 
-    // Dual-core Nitro afterburners
+    // Dual-core Nitro afterburners (outer cyan/amber + inner white-hot core flicker)
+    const nowSec = performance.now() * 0.001;
     const showFlames = state.boosting;
-    const flickerZ = 0.82 + Math.random() * 0.48;
-    const flickerXY = 0.92 + Math.random() * 0.16;
-    for (const f of inst.flameMeshes) {
-      f.visible = showFlames;
-      if (showFlames) {
+    const flamePulse = 0.5 + 0.5 * Math.sin(nowSec * 42.0);
+    if (showFlames) {
+      const outerMat = inst.flameMeshes[0].material as THREE.MeshBasicMaterial;
+      outerMat.color.lerpColors(FLAME_OUTER_CYAN, FLAME_OUTER_AMBER, 0.28 + 0.72 * Math.random());
+      outerMat.opacity = 0.64 + 0.28 * flamePulse;
+
+      for (let i = 0; i < inst.flameMeshes.length; i++) {
+        const f = inst.flameMeshes[i];
+        f.visible = true;
+        const flickerZ = 0.85 + flamePulse * 0.34 + Math.random() * 0.34;
+        const flickerXY = 0.90 + Math.random() * 0.20;
         f.scale.set(flickerXY, flickerXY, flickerZ);
       }
-    }
-    if (showFlames && inst.flameCoreMeshes) {
-      const coreZ = 0.86 + Math.random() * 0.36;
-      for (const c of inst.flameCoreMeshes) {
-        c.scale.set(1, 1, coreZ);
+
+      if (inst.flameCoreMeshes) {
+        const coreMat = inst.flameCoreMeshes[0].material as THREE.MeshBasicMaterial;
+        coreMat.color.lerpColors(FLAME_CORE_CYAN, FLAME_CORE_WHITE, 0.52 + 0.48 * Math.random());
+        coreMat.opacity = 0.86 + 0.14 * Math.random();
+
+        for (let i = 0; i < inst.flameCoreMeshes.length; i++) {
+          const c = inst.flameCoreMeshes[i];
+          c.visible = true;
+          const coreZ = 0.88 + (1.0 - flamePulse) * 0.26 + Math.random() * 0.34;
+          const coreXY = 0.90 + Math.random() * 0.22;
+          c.scale.set(coreXY, coreXY, coreZ);
+        }
+      }
+    } else {
+      for (let i = 0; i < inst.flameMeshes.length; i++) {
+        inst.flameMeshes[i].visible = false;
+      }
+      if (inst.flameCoreMeshes) {
+        for (let i = 0; i < inst.flameCoreMeshes.length; i++) {
+          inst.flameCoreMeshes[i].visible = false;
+        }
       }
     }
 
-    // Subtle underglow intensity pulse during boost
+    // Underglow speed ramp (speed > 45) + boost/drift cyan/amber surge
     if (inst.underglowMat) {
-      inst.underglowMat.opacity = showFlames ? 0.62 : 0.38;
+      const speedAbs = Math.abs(state.speed);
+      const speedFactor = THREE.MathUtils.clamp((speedAbs - 45) / 45, 0, 1);
+      let targetOpacity = 0.16 + speedFactor * 0.28;
+      if (state.drifting) {
+        targetOpacity = Math.max(targetOpacity, 0.54) + 0.06 * Math.sin(nowSec * 14.0);
+      }
+      if (showFlames) {
+        targetOpacity = Math.max(targetOpacity, 0.68) + 0.07 * Math.sin(nowSec * 28.0);
+      }
+      const lerpAlpha = Math.min(1, dt * 10);
+      inst.underglowMat.opacity += (targetOpacity - inst.underglowMat.opacity) * lerpAlpha;
+
+      const baseCol = baseUnderglowColors.get(inst.underglowMat);
+      if (showFlames) {
+        inst.underglowMat.color.lerp(UNDERGLOW_CYAN, lerpAlpha);
+      } else if (state.drifting) {
+        inst.underglowMat.color.lerp(UNDERGLOW_AMBER, lerpAlpha);
+      } else if (speedFactor > 0.05) {
+        if (baseCol) {
+          tempUnderglowColor.copy(baseCol).lerp(UNDERGLOW_CYAN, speedFactor * 0.55);
+          inst.underglowMat.color.lerp(tempUnderglowColor, lerpAlpha);
+        } else {
+          inst.underglowMat.color.lerp(UNDERGLOW_CYAN, lerpAlpha);
+        }
+      } else if (baseCol) {
+        inst.underglowMat.color.lerp(baseCol, lerpAlpha);
+      }
     }
 
     // Shield dome

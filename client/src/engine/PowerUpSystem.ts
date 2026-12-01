@@ -31,22 +31,67 @@ interface ParticleSlot {
 }
 
 interface OrbEntry {
-  mesh: THREE.Mesh;
+  group: THREE.Group;
+  core: THREE.Mesh;
+  ring: THREE.Mesh;
+  beam: THREE.Mesh;
   baseY: number;
   phase: number;
+}
+
+interface ProjectileEntry {
+  group: THREE.Group;
+  core: THREE.Mesh;
+  halo: THREE.Mesh;
+  tail: THREE.Mesh;
+  prevX: number;
+  prevY: number;
+  prevZ: number;
+  hasPrev: boolean;
+}
+
+interface ShockwaveEntry {
+  outerMesh: THREE.Mesh;
+  outerMat: THREE.MeshBasicMaterial;
+  innerMesh: THREE.Mesh;
+  innerMat: THREE.MeshBasicMaterial;
+  age: number;
 }
 
 export class PowerUpSystem {
   public readonly group = new THREE.Group();
 
   private nodeMeshes = new Map<number, OrbEntry>();
-  private projectileMeshes = new Map<number, THREE.Mesh>();
-  private shockwaveRings: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; age: number }> = [];
+  private projectileMeshes = new Map<number, ProjectileEntry>();
+  private shockwaveRings: ShockwaveEntry[] = [];
+  private activeProjIds = new Set<number>();
+  private staleProjIds: number[] = [];
+  private readonly tempLookTarget = new THREE.Vector3();
 
-  private orbGeo = new THREE.OctahedronGeometry(0.95, 0);
-  private projGeo = new THREE.SphereGeometry(0.65, 10, 10);
-  private projMat = new THREE.MeshBasicMaterial({ color: '#38BDF8' });
+  private orbGeo = new THREE.OctahedronGeometry(0.88, 0);
+  private torusGeo = new THREE.TorusGeometry(1.38, 0.09, 10, 28);
+  private beamGeo = new THREE.CylinderGeometry(0.42, 0.85, 9.5, 16, 1, true);
+  private projGeo = new THREE.SphereGeometry(0.42, 10, 10);
+  private projHaloGeo = new THREE.SphereGeometry(0.74, 10, 10);
+  private projTailGeo = new THREE.ConeGeometry(0.56, 3.4, 10, 1, true);
+  private projMat = new THREE.MeshBasicMaterial({ color: '#E8FAFF' });
+  private projHaloMat = new THREE.MeshBasicMaterial({
+    color: '#38BDF8',
+    transparent: true,
+    opacity: 0.45,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  private projTailMat = new THREE.MeshBasicMaterial({
+    color: '#38BDF8',
+    transparent: true,
+    opacity: 0.55,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
   private ringGeo = new THREE.RingGeometry(1.2, 2.2, 28);
+  private innerRingGeo = new THREE.RingGeometry(0.65, 1.35, 28);
   private materials: THREE.Material[] = [];
 
   // Pooled particles via single InstancedMesh (zero GC)
@@ -59,28 +104,69 @@ export class PowerUpSystem {
 
   constructor(track: TrackGeometryData) {
     this.ringGeo.rotateX(-Math.PI / 2);
+    this.innerRingGeo.rotateX(-Math.PI / 2);
+    this.projTailGeo.rotateX(-Math.PI / 2);
+    this.projTailGeo.translate(0, 0, -1.7);
 
-    const matByType = new Map<PowerUpType, THREE.MeshStandardMaterial>();
+    const coreMatByType = new Map<PowerUpType, THREE.MeshStandardMaterial>();
+    const ringMatByType = new Map<PowerUpType, THREE.MeshStandardMaterial>();
+    const beamMatByType = new Map<PowerUpType, THREE.MeshBasicMaterial>();
+
     for (const t of ['nitro', 'emp', 'shield', 'shockwave'] as PowerUpType[]) {
-      const m = new THREE.MeshStandardMaterial({
+      const coreMat = new THREE.MeshStandardMaterial({
         color: POWERUP_COLORS[t],
         emissive: POWERUP_COLORS[t],
-        emissiveIntensity: 0.9,
-        roughness: 0.25,
-        metalness: 0.4
+        emissiveIntensity: 1.05,
+        roughness: 0.22,
+        metalness: 0.45
       });
-      this.materials.push(m);
-      matByType.set(t, m);
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: POWERUP_COLORS[t],
+        emissive: POWERUP_COLORS[t],
+        emissiveIntensity: 1.35,
+        roughness: 0.15,
+        metalness: 0.25,
+        transparent: true,
+        opacity: 0.88
+      });
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: POWERUP_COLORS[t],
+        transparent: true,
+        opacity: 0.22,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      this.materials.push(coreMat, ringMat, beamMat);
+      coreMatByType.set(t, coreMat);
+      ringMatByType.set(t, ringMat);
+      beamMatByType.set(t, beamMat);
     }
 
     for (const sp of track.powerUpSpawns) {
       const sample = sampleTrackAtS(track, sp.s);
       const lat = sp.u * (track.width * 0.5);
       const baseY = sample.y + 1.25;
-      const mesh = new THREE.Mesh(this.orbGeo, matByType.get(sp.type)!);
-      mesh.position.set(sample.x + sample.nx * lat, baseY, sample.z + sample.nz * lat);
-      this.group.add(mesh);
-      this.nodeMeshes.set(sp.id, { mesh, baseY, phase: sp.id * 0.8 });
+
+      const beaconGroup = new THREE.Group();
+      beaconGroup.position.set(sample.x + sample.nx * lat, baseY, sample.z + sample.nz * lat);
+
+      const core = new THREE.Mesh(this.orbGeo, coreMatByType.get(sp.type)!);
+      const ring = new THREE.Mesh(this.torusGeo, ringMatByType.get(sp.type)!);
+      ring.rotation.x = Math.PI * 0.32;
+
+      const beam = new THREE.Mesh(this.beamGeo, beamMatByType.get(sp.type)!);
+      beam.position.y = 3.5;
+
+      beaconGroup.add(core, ring, beam);
+      this.group.add(beaconGroup);
+      this.nodeMeshes.set(sp.id, {
+        group: beaconGroup,
+        core,
+        ring,
+        beam,
+        baseY,
+        phase: sp.id * 0.8
+      });
     }
 
     this.particleInstanced = new THREE.InstancedMesh(this.particleGeo, this.particleMat, MAX_PARTICLES);
@@ -138,50 +224,172 @@ export class PowerUpSystem {
   }
 
   spawnShockwaveRing(x: number, y: number, z: number): void {
-    const mat = new THREE.MeshBasicMaterial({
+    const outerMat = new THREE.MeshBasicMaterial({
       color: '#E85D6C',
       transparent: true,
       opacity: 0.9,
-      side: THREE.DoubleSide
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
     });
-    const mesh = new THREE.Mesh(this.ringGeo, mat);
-    mesh.position.set(x, y + 0.35, z);
-    this.group.add(mesh);
-    this.shockwaveRings.push({ mesh, mat, age: 0 });
+    const outerMesh = new THREE.Mesh(this.ringGeo, outerMat);
+    outerMesh.position.set(x, y + 0.35, z);
+
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: '#FFE4B8',
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const innerMesh = new THREE.Mesh(this.innerRingGeo, innerMat);
+    innerMesh.position.set(x, y + 0.42, z);
+
+    this.group.add(outerMesh, innerMesh);
+    this.shockwaveRings.push({ outerMesh, outerMat, innerMesh, innerMat, age: 0 });
+
+    const sparkCount = 16;
+    for (let i = 0; i < sparkCount; i++) {
+      const angle = (i / sparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
+      const speed = 16 + Math.random() * 14;
+      const vy = 3.5 + Math.random() * 5.5;
+      const color = i % 2 === 0 ? '#FFE4B8' : '#E85D6C';
+      this.spawnParticle(
+        x + Math.cos(angle) * 0.6,
+        y + 0.45,
+        z + Math.sin(angle) * 0.6,
+        Math.cos(angle) * speed,
+        vy,
+        Math.sin(angle) * speed,
+        color,
+        0.42 + Math.random() * 0.18,
+        0.9 + Math.random() * 0.45
+      );
+    }
   }
 
   syncState(powerUps: PowerUpNodeState[], projectiles: ProjectileState[], dt: number): void {
     const t = performance.now() * 0.002;
     if (powerUps.length > 0) {
-      for (const node of powerUps) {
+      for (let i = 0; i < powerUps.length; i++) {
+        const node = powerUps[i];
         const entry = this.nodeMeshes.get(node.id);
-        if (entry) entry.mesh.visible = node.active;
+        if (entry) entry.group.visible = node.active;
       }
     }
 
     for (const entry of this.nodeMeshes.values()) {
-      if (entry.mesh.visible) {
-        entry.mesh.rotation.y = t * 1.4;
-        entry.mesh.position.y = entry.baseY + Math.sin(t * 2.5 + entry.phase) * 0.25;
+      if (entry.group.visible) {
+        const bob = Math.sin(t * 2.5 + entry.phase) * 0.25;
+        entry.core.position.y = bob;
+        entry.core.rotation.y = t * 1.45;
+        entry.core.rotation.x = Math.sin(t * 1.1 + entry.phase) * 0.18;
+
+        entry.ring.position.y = bob;
+        entry.ring.rotation.y = -t * 1.9 + entry.phase;
+        entry.ring.rotation.x = Math.PI * 0.32 + Math.sin(t * 1.3 + entry.phase) * 0.22;
+        entry.ring.rotation.z = Math.cos(t * 1.1 + entry.phase) * 0.25;
+
+        const pulse = 1 + Math.sin(t * 3.0 + entry.phase) * 0.08;
+        entry.beam.scale.set(pulse, 1, pulse);
       }
     }
 
-    const activeIds = new Set(projectiles.map((p) => p.id));
-    for (const [id, mesh] of this.projectileMeshes.entries()) {
-      if (!activeIds.has(id)) {
-        this.group.remove(mesh);
+    this.activeProjIds.clear();
+    for (let i = 0; i < projectiles.length; i++) {
+      this.activeProjIds.add(projectiles[i].id);
+    }
+    this.staleProjIds.length = 0;
+    for (const id of this.projectileMeshes.keys()) {
+      if (!this.activeProjIds.has(id)) {
+        this.staleProjIds.push(id);
+      }
+    }
+    for (let i = 0; i < this.staleProjIds.length; i++) {
+      const id = this.staleProjIds[i];
+      const entry = this.projectileMeshes.get(id);
+      if (entry) {
+        this.group.remove(entry.group);
         this.projectileMeshes.delete(id);
       }
     }
 
-    for (const proj of projectiles) {
-      let mesh = this.projectileMeshes.get(proj.id);
-      if (!mesh) {
-        mesh = new THREE.Mesh(this.projGeo, this.projMat);
-        this.group.add(mesh);
-        this.projectileMeshes.set(proj.id, mesh);
+    const invDt = dt > 0.0001 ? 1 / dt : 60;
+    for (let i = 0; i < projectiles.length; i++) {
+      const proj = projectiles[i];
+      let entry = this.projectileMeshes.get(proj.id);
+      if (!entry) {
+        const boltGroup = new THREE.Group();
+        const core = new THREE.Mesh(this.projGeo, this.projMat);
+        core.scale.set(0.9, 0.9, 2.2);
+        const halo = new THREE.Mesh(this.projHaloGeo, this.projHaloMat);
+        halo.scale.set(1.0, 1.0, 1.8);
+        const tail = new THREE.Mesh(this.projTailGeo, this.projTailMat);
+        boltGroup.add(core, halo, tail);
+        this.group.add(boltGroup);
+        entry = {
+          group: boltGroup,
+          core,
+          halo,
+          tail,
+          prevX: proj.x,
+          prevY: proj.y,
+          prevZ: proj.z,
+          hasPrev: false
+        };
+        this.projectileMeshes.set(proj.id, entry);
       }
-      mesh.position.set(proj.x, proj.y, proj.z);
+
+      entry.group.position.set(proj.x, proj.y, proj.z);
+
+      let trailVx = 0;
+      let trailVy = 0;
+      let trailVz = 0;
+      if (entry.hasPrev) {
+        const dx = proj.x - entry.prevX;
+        const dy = proj.y - entry.prevY;
+        const dz = proj.z - entry.prevZ;
+        if (dx * dx + dy * dy + dz * dz > 0.0001) {
+          this.tempLookTarget.set(proj.x + dx, proj.y + dy, proj.z + dz);
+          entry.group.lookAt(this.tempLookTarget);
+          trailVx = -dx * invDt * 0.12;
+          trailVy = -dy * invDt * 0.12;
+          trailVz = -dz * invDt * 0.12;
+        }
+      }
+
+      const boltPulse = 1 + Math.sin(t * 14 + proj.id) * 0.15;
+      entry.halo.scale.set(boltPulse, boltPulse, 1.8 * boltPulse);
+      entry.tail.rotation.z = t * 8 + proj.id;
+
+      this.spawnParticle(
+        proj.x + (Math.random() - 0.5) * 0.35,
+        proj.y + (Math.random() - 0.5) * 0.25,
+        proj.z + (Math.random() - 0.5) * 0.35,
+        trailVx + (Math.random() - 0.5) * 2.4,
+        trailVy + (Math.random() - 0.5) * 1.6 + 0.5,
+        trailVz + (Math.random() - 0.5) * 2.4,
+        '#38BDF8',
+        0.22,
+        0.52
+      );
+      this.spawnParticle(
+        proj.x + (Math.random() - 0.5) * 0.18,
+        proj.y + (Math.random() - 0.5) * 0.18,
+        proj.z + (Math.random() - 0.5) * 0.18,
+        trailVx * 0.5 + (Math.random() - 0.5) * 1.1,
+        trailVy * 0.5 + (Math.random() - 0.5) * 1.1,
+        trailVz * 0.5 + (Math.random() - 0.5) * 1.1,
+        '#E0F7FF',
+        0.16,
+        0.34
+      );
+
+      entry.prevX = proj.x;
+      entry.prevY = proj.y;
+      entry.prevZ = proj.z;
+      entry.hasPrev = true;
     }
 
     for (let i = this.shockwaveRings.length - 1; i >= 0; i--) {
@@ -189,13 +397,19 @@ export class PowerUpSystem {
       r.age += dt;
       const prog = r.age / 0.55;
       if (prog >= 1) {
-        this.group.remove(r.mesh);
-        r.mat.dispose();
+        this.group.remove(r.outerMesh, r.innerMesh);
+        r.outerMat.dispose();
+        r.innerMat.dispose();
         this.shockwaveRings.splice(i, 1);
       } else {
-        const s = 1 + prog * 11;
-        r.mesh.scale.set(s, s, s);
-        r.mat.opacity = (1 - prog) * 0.85;
+        const outerScale = 1 + prog * 11;
+        r.outerMesh.scale.set(outerScale, outerScale, outerScale);
+        r.outerMat.opacity = (1 - prog) * 0.85;
+
+        const innerScale = 0.85 + prog * 15.5;
+        r.innerMesh.scale.set(innerScale, innerScale, innerScale);
+        const innerFade = 1 - Math.min(1, prog * 1.2);
+        r.innerMat.opacity = innerFade * 0.95;
       }
     }
 
@@ -235,12 +449,24 @@ export class PowerUpSystem {
 
   dispose(): void {
     this.orbGeo.dispose();
+    this.torusGeo.dispose();
+    this.beamGeo.dispose();
     this.projGeo.dispose();
+    this.projHaloGeo.dispose();
+    this.projTailGeo.dispose();
     this.projMat.dispose();
+    this.projHaloMat.dispose();
+    this.projTailMat.dispose();
     this.ringGeo.dispose();
+    this.innerRingGeo.dispose();
     this.particleGeo.dispose();
     this.particleMat.dispose();
-    for (const r of this.shockwaveRings) r.mat.dispose();
+    for (const r of this.shockwaveRings) {
+      this.group.remove(r.outerMesh, r.innerMesh);
+      r.outerMat.dispose();
+      r.innerMat.dispose();
+    }
+    this.shockwaveRings.length = 0;
     for (const m of this.materials) m.dispose();
     this.materials = [];
   }

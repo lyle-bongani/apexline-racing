@@ -8,11 +8,42 @@ import {
 import type { PerfReport } from '../engine/PerfMonitor.js';
 import { SVG_BOT, SVG_COPY, SVG_DESKTOP, SVG_LOGO, SVG_PHONE } from './icons.js';
 
-const TRACK_ACCENTS: Record<TrackId, string> = {
-  'sunset-circuit': '#E5A93C',
-  'apex-switchback': '#CFAE7B',
-  'neon-gridway': '#38BDF8'
+interface TrackCardMeta {
+  accent: string;
+  horizonGradient: string;
+  glow: string;
+  laneLabel: string;
+}
+
+const TRACK_META: Record<TrackId, TrackCardMeta> = {
+  'sunset-circuit': {
+    accent: '#F4944E',
+    horizonGradient: 'linear-gradient(90deg, #F4944E 0%, #613A6C 100%)',
+    glow: 'rgba(244, 148, 78, 0.28)',
+    laneLabel: '4-LANE WIDE'
+  },
+  'apex-switchback': {
+    accent: '#E69E56',
+    horizonGradient: 'linear-gradient(90deg, #E69E56 0%, #4C6B8A 100%)',
+    glow: 'rgba(230, 158, 86, 0.28)',
+    laneLabel: '4-LANE WIDE'
+  },
+  'neon-gridway': {
+    accent: '#1EAAD4',
+    horizonGradient: 'linear-gradient(90deg, #1EAAD4 0%, #152350 100%)',
+    glow: 'rgba(30, 170, 212, 0.30)',
+    laneLabel: '4-LANE WIDE'
+  }
 };
+
+const DEFAULT_TRACK_META: TrackCardMeta = {
+  accent: '#F4944E',
+  horizonGradient: 'linear-gradient(90deg, #F4944E 0%, #613A6C 100%)',
+  glow: 'rgba(244, 148, 78, 0.25)',
+  laneLabel: '4-LANE WIDE'
+};
+
+const SVG_LANE_WIDTH = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" style="flex-shrink:0;"><path d="M2 2.5v11M14 2.5v11M8 2.5v2M8 11.5v2M4.5 8h7M6 6.2 4.2 8 6 9.8M10 6.2 11.8 8 10 9.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 export interface NetworkInfo {
   port: number;
@@ -184,17 +215,31 @@ export class LobbyView {
             <div class="track-grid">
               ${TRACK_LIST.map((t) => {
                 const selected = lobby?.trackId === t.id;
-                const accent = TRACK_ACCENTS[t.id] ?? '#E5A93C';
+                const meta = TRACK_META[t.id] ?? DEFAULT_TRACK_META;
+                const widthMeters = Math.round(t.width);
+                const telemetryText = `${widthMeters}m | ${meta.laneLabel}`;
                 return `
                   <button
                     class="track-card ${selected ? 'selected' : ''}"
                     data-track="${t.id}"
-                    style="--track-accent:${accent};"
+                    style="--track-accent:${meta.accent};"
                     ${isHost ? '' : 'disabled'}
                   >
-                    <span class="track-card-accent" aria-hidden="true"></span>
+                    <span class="track-card-accent" aria-hidden="true" style="background:${meta.horizonGradient};"></span>
+                    <div
+                      class="track-card-horizon"
+                      aria-hidden="true"
+                      style="width:100%;height:5px;border-radius:999px;margin-bottom:8px;background:${meta.horizonGradient};box-shadow:0 0 10px ${meta.glow};opacity:${selected ? '1' : '0.84'};"
+                    ></div>
                     <div class="track-card-name">${t.name}</div>
                     <div class="track-card-sub">${t.subtitle}</div>
+                    <div
+                      class="track-card-telemetry tabular"
+                      style="display:inline-flex;align-items:center;gap:5px;margin-top:8px;padding:3px 7px;border-radius:5px;background:rgba(12,15,22,0.72);border:1px solid ${selected ? meta.accent : 'rgba(255,255,255,0.12)'};color:${selected ? '#F3F6FB' : '#B7C1D4'};font-size:10px;font-weight:700;letter-spacing:0.05em;line-height:1.2;white-space:nowrap;"
+                    >
+                      ${SVG_LANE_WIDTH}
+                      <span>${telemetryText}</span>
+                    </div>
                   </button>
                 `;
               }).join('')}

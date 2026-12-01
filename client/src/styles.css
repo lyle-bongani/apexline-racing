@@ -819,26 +819,97 @@ body {
 .status-pill.is-drift {
   border-color: var(--cyan);
   color: var(--cyan);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.28);
+  animation: driftPillPulse 0.9s ease-in-out infinite alternate;
+}
+.status-pill.is-drift .status-pill-dot {
+  animation: driftDotPulse 0.9s ease-in-out infinite alternate;
 }
 .status-pill.is-boost {
   border-color: var(--amber);
   color: var(--amber);
+  box-shadow: 0 0 16px rgba(229, 169, 60, 0.32);
 }
 .status-pill.is-shield {
   border-color: var(--emerald);
   color: var(--emerald);
 }
 
+@keyframes driftPillPulse {
+  0% {
+    opacity: 0.86;
+    transform: translateY(0) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(-1px) scale(1.03);
+  }
+}
+
+@keyframes driftDotPulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.85);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
 .speedo-card {
+  position: relative;
+  overflow: hidden;
   background: rgba(18, 22, 30, 0.92);
   border: 1px solid var(--border-hairline);
   border-radius: 14px;
   padding: 10px 14px 12px;
   width: 212px;
-  transition: border-color 0.16s ease;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.speedo-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  border: 2px solid var(--rose);
+  box-shadow:
+    inset 0 0 20px rgba(232, 93, 108, 0.38),
+    0 0 18px rgba(232, 93, 108, 0.25);
+}
+.speedo-card.redline {
+  border-color: var(--rose);
+  box-shadow:
+    0 0 0 1px rgba(232, 93, 108, 0.48),
+    0 0 22px rgba(232, 93, 108, 0.34);
+}
+.speedo-card.redline::after {
+  animation: nfsRedlineFlash 0.36s steps(2, end) infinite alternate;
 }
 .speedo-card.boosting {
   border-color: var(--amber);
+  box-shadow:
+    0 0 0 1px rgba(229, 169, 60, 0.62),
+    0 0 26px rgba(229, 169, 60, 0.38),
+    inset 0 0 22px rgba(229, 169, 60, 0.18);
+}
+.speedo-card.redline.boosting {
+  border-color: #f59e0b;
+  box-shadow:
+    0 0 0 1px rgba(229, 169, 60, 0.7),
+    0 0 26px rgba(229, 169, 60, 0.36),
+    inset 0 0 22px rgba(232, 93, 108, 0.2);
+}
+
+@keyframes nfsRedlineFlash {
+  0% {
+    opacity: 0.2;
+  }
+  100% {
+    opacity: 0.95;
+  }
 }
 
 .speedo-gauge-wrap {
@@ -933,6 +1004,16 @@ body {
   font-weight: 800;
   line-height: 0.92;
   color: var(--ink-primary);
+  transition: color 0.12s ease;
+}
+.speed-num.redline {
+  color: #ff8e99;
+}
+.speedo-card.boosting .speed-num {
+  color: #fde68a;
+}
+.speedo-card.boosting .nitro-label {
+  color: var(--amber);
 }
 
 .speed-unit {
@@ -1000,7 +1081,9 @@ body {
 /* Finish Podium Modal */
 .podium-modal {
   pointer-events: auto;
-  width: min(520px, 92vw);
+  width: min(540px, 92vw);
+  max-height: 88dvh;
+  overflow-y: auto;
   background: var(--surface-elevated);
   border: 1px solid var(--border-strong);
   border-radius: 16px;
@@ -1011,20 +1094,138 @@ body {
   gap: 16px;
 }
 
+.podium-header-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgba(229, 169, 60, 0.16);
+  border: 1px solid rgba(229, 169, 60, 0.45);
+  color: #e5a93c;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
 .standings-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: 290px;
+  overflow-y: auto;
 }
 
 .standing-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 10px 14px;
-  border-radius: 8px;
-  background: rgba(18, 21, 28, 0.7);
+  border-radius: 10px;
+  background: rgba(18, 21, 28, 0.72);
   border: 1px solid var(--border-hairline);
+}
+
+.standing-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.standing-rank {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--ink-muted);
+  min-width: 28px;
+}
+
+.standing-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.standing-time {
+  color: var(--ink-muted);
+  font-weight: 600;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.you-badge {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: var(--cyan);
+}
+
+.podium-emblem {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.standing-row.podium-card {
+  position: relative;
+  border-left-width: 3px;
+}
+
+.standing-row.podium-card.is-p1 {
+  background: linear-gradient(90deg, rgba(229, 169, 60, 0.18) 0%, rgba(18, 21, 28, 0.84) 72%);
+  border-color: rgba(229, 169, 60, 0.55);
+  border-left-color: #e5a93c;
+  box-shadow: inset 0 0 0 1px rgba(229, 169, 60, 0.12);
+}
+.standing-row.podium-card.is-p1 .standing-rank {
+  color: #e5a93c;
+  font-size: 22px;
+}
+.standing-row.podium-card.is-p1 .standing-time {
+  color: #e5a93c;
+}
+.podium-emblem.is-p1 {
+  background: rgba(229, 169, 60, 0.2);
+  border: 1px solid rgba(229, 169, 60, 0.55);
+  color: #e5a93c;
+}
+
+.standing-row.podium-card.is-p2 {
+  background: linear-gradient(90deg, rgba(232, 233, 244, 0.14) 0%, rgba(18, 21, 28, 0.82) 72%);
+  border-color: rgba(232, 233, 244, 0.44);
+  border-left-color: #e8e9f4;
+}
+.standing-row.podium-card.is-p2 .standing-rank {
+  color: #e8e9f4;
+  font-size: 21px;
+}
+.standing-row.podium-card.is-p2 .standing-time {
+  color: #e8e9f4;
+}
+.podium-emblem.is-p2 {
+  background: rgba(232, 233, 244, 0.14);
+  border: 1px solid rgba(232, 233, 244, 0.45);
+  color: #e8e9f4;
+}
+
+.standing-row.podium-card.is-p3 {
+  background: linear-gradient(90deg, rgba(207, 174, 123, 0.16) 0%, rgba(18, 21, 28, 0.82) 72%);
+  border-color: rgba(207, 174, 123, 0.46);
+  border-left-color: #cfae7b;
+}
+.standing-row.podium-card.is-p3 .standing-rank {
+  color: #cfae7b;
+  font-size: 21px;
+}
+.standing-row.podium-card.is-p3 .standing-time {
+  color: #cfae7b;
+}
+.podium-emblem.is-p3 {
+  background: rgba(207, 174, 123, 0.16);
+  border: 1px solid rgba(207, 174, 123, 0.48);
+  color: #cfae7b;
 }
 
 /* Frame & Lag Profiler Panel */
@@ -1136,5 +1337,16 @@ body {
   }
   .track-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-pill.is-drift,
+  .status-pill.is-drift .status-pill-dot,
+  .speedo-card.redline::after {
+    animation: none;
+  }
+  .speedo-card.redline::after {
+    opacity: 0.7;
   }
 }

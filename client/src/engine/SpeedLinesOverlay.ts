@@ -29,9 +29,16 @@ export class SpeedLinesOverlay {
 
   private width = 1;
   private height = 1;
+  private driftEdgeWidth = 1;
   private elapsed = 0;
   private shieldGradient: CanvasGradient | null = null;
   private stunGradient: CanvasGradient | null = null;
+  private driftLeftGradient: CanvasGradient | null = null;
+  private driftRightGradient: CanvasGradient | null = null;
+  private boostFlashGradient: CanvasGradient | null = null;
+  private wasBoosting = false;
+  private boostFlash = 0;
+  private driftGlow = 0;
   private visible = false;
   private disposed = false;
 
@@ -119,6 +126,36 @@ export class SpeedLinesOverlay {
     stunGrad.addColorStop(0.7, 'rgba(56, 189, 248, 0.08)');
     stunGrad.addColorStop(1, 'rgba(232, 93, 108, 0.32)');
     this.stunGradient = stunGrad;
+
+    // Pre-allocate peripheral drift-arc edge glow (center 56% completely clear)
+    const driftEdgeW = Math.max(1, w * 0.22);
+    this.driftEdgeWidth = driftEdgeW;
+
+    const driftLeftGrad = this.ctx.createRadialGradient(0, cy, 0, 0, cy, driftEdgeW);
+    driftLeftGrad.addColorStop(0, 'rgba(229, 169, 60, 0.42)');
+    driftLeftGrad.addColorStop(0.55, 'rgba(229, 169, 60, 0.16)');
+    driftLeftGrad.addColorStop(1, 'rgba(229, 169, 60, 0)');
+    this.driftLeftGradient = driftLeftGrad;
+
+    const driftRightGrad = this.ctx.createRadialGradient(w, cy, 0, w, cy, driftEdgeW);
+    driftRightGrad.addColorStop(0, 'rgba(229, 169, 60, 0.42)');
+    driftRightGrad.addColorStop(0.55, 'rgba(229, 169, 60, 0.16)');
+    driftRightGrad.addColorStop(1, 'rgba(229, 169, 60, 0)');
+    this.driftRightGradient = driftRightGrad;
+
+    // Pre-allocate Nitro onset peripheral flash pulse (center 65% minor-axis clear)
+    const boostGrad = this.ctx.createRadialGradient(
+      cx,
+      cy,
+      minHalf * 0.65,
+      cx,
+      cy,
+      maxR
+    );
+    boostGrad.addColorStop(0, 'rgba(34, 211, 238, 0)');
+    boostGrad.addColorStop(0.45, 'rgba(34, 211, 238, 0.24)');
+    boostGrad.addColorStop(1, 'rgba(245, 158, 11, 0.5)');
+    this.boostFlashGradient = boostGrad;
   }
 
   public update(
@@ -133,10 +170,38 @@ export class SpeedLinesOverlay {
     const ctx = this.ctx;
     if (!ctx || this.disposed) return;
 
+    if (!this.enabled || !racing) {
+      this.wasBoosting = false;
+      this.boostFlash = 0;
+      this.driftGlow = 0;
+      if (this.visible) {
+        this.visible = false;
+        ctx.clearRect(0, 0, this.width, this.height);
+        this.el.style.display = 'none';
+      }
+      return;
+    }
+
+    const safeDt = dt > 0 && dt < 0.25 ? dt : 0.016;
+
+    if (boosting && !this.wasBoosting) {
+      this.boostFlash = 1;
+    }
+    this.wasBoosting = boosting;
+
+    const driftActive = drifting && speedKmh > 120;
+    const targetDriftGlow = driftActive ? 0.38 + 0.62 * Math.min(1, (speedKmh - 120) / 140) : 0;
+    this.driftGlow += (targetDriftGlow - this.driftGlow) * (1 - Math.exp(-10 * safeDt));
+    if (this.driftGlow < 0.005) this.driftGlow = 0;
+
     const shouldShow =
-      this.enabled &&
-      racing &&
-      (speedKmh > 210 || boosting || shieldActive || stunned);
+      speedKmh > 210 ||
+      boosting ||
+      driftActive ||
+      this.driftGlow > 0.005 ||
+      this.boostFlash > 0.005 ||
+      shieldActive ||
+      stunned;
 
     if (!shouldShow) {
       if (this.visible) {
@@ -156,7 +221,6 @@ export class SpeedLinesOverlay {
     const h = this.height;
     ctx.clearRect(0, 0, w, h);
 
-    const safeDt = dt > 0 && dt < 0.25 ? dt : 0.016;
     this.elapsed += safeDt;
 
     // 1. Radial velocity streaks around outer perimeter (center 55% kept clear)
@@ -202,6 +266,24 @@ export class SpeedLinesOverlay {
         ctx.lineTo(cx + s.dirX * r2, cy + s.dirY * r2);
         ctx.stroke();
       }
+    }
+
+    // 1b. Drift-arc peripheral warm amber edge glow (left/right edges only, center 56% clear)
+    if (this.driftGlow > 0.005 && this.driftLeftGradient && this.driftRightGradient) {
+      ctx.globalAlpha = this.driftGlow;
+      ctx.fillStyle = this.driftLeftGradient;
+      ctx.fillRect(0, 0, this.driftEdgeWidth, h);
+      ctx.fillStyle = this.driftRightGradient;
+      ctx.fillRect(w - this.driftEdgeWidth, 0, this.driftEdgeWidth, h);
+    }
+
+    // 1c. Nitro onset crisp peripheral flash pulse
+    if (this.boostFlash > 0.005 && this.boostFlashGradient) {
+      ctx.globalAlpha = this.boostFlash;
+      ctx.fillStyle = this.boostFlashGradient;
+      ctx.fillRect(0, 0, w, h);
+      this.boostFlash *= Math.exp(-9.5 * safeDt);
+      if (this.boostFlash < 0.005) this.boostFlash = 0;
     }
 
     // 2. Shield active: subtle emerald outer vignette edge pulse
@@ -262,6 +344,9 @@ export class SpeedLinesOverlay {
     }
     this.shieldGradient = null;
     this.stunGradient = null;
+    this.driftLeftGradient = null;
+    this.driftRightGradient = null;
+    this.boostFlashGradient = null;
     this.el.remove();
   }
 }
