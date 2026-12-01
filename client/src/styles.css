@@ -593,10 +593,186 @@ body {
 }
 
 .hud-top {
+  position: relative;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
+}
+
+.hud-top-center {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.rear-mirror {
+  position: relative;
+  width: 224px;
+  height: 36px;
+  border-radius: 8px;
+  background: rgba(18, 21, 28, 0.88);
+  border: 1px solid rgba(232, 233, 244, 0.16);
+  overflow: hidden;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.rear-mirror::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, rgba(232, 233, 244, 0.24) 50%, transparent 100%);
+  pointer-events: none;
+}
+
+.rear-mirror.has-threat {
+  border-color: rgba(232, 93, 108, 0.78);
+  box-shadow:
+    0 0 14px rgba(232, 93, 108, 0.28),
+    inset 0 0 12px rgba(232, 93, 108, 0.16);
+}
+
+.rear-mirror-lanes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mirror-lane-tick {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: rgba(232, 233, 244, 0.09);
+}
+
+.mirror-lane-tick.is-left {
+  left: 26%;
+}
+
+.mirror-lane-tick.is-center {
+  left: 50%;
+  background: rgba(232, 233, 244, 0.18);
+}
+
+.mirror-lane-tick.is-right {
+  left: 74%;
+}
+
+.rear-mirror-dots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mirror-dot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  border-radius: 50%;
+  background: var(--amber);
+  border: 1.5px solid rgba(10, 12, 18, 0.96);
+  will-change: transform;
+}
+
+.mirror-dot.is-far {
+  opacity: 0.62;
+}
+
+.mirror-dot.is-close {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(232, 93, 108, 0.72);
+}
+
+.mirror-threat-slot {
+  position: absolute;
+  left: 50%;
+  bottom: 1px;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.mirror-threat {
+  display: block;
+  color: var(--rose);
+  opacity: 0;
+  transform: scale(0.9);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.mirror-threat.threat-alert {
+  opacity: 1;
+  animation: threatAlertPulse 0.48s ease-in-out infinite alternate;
+}
+
+@keyframes threatAlertPulse {
+  0% {
+    opacity: 0.45;
+    transform: translateY(-1px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(1px) scale(1.12);
+  }
+}
+
+.next-gate-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 6px;
+  background: rgba(18, 21, 28, 0.88);
+  border: 1px solid rgba(232, 233, 244, 0.16);
+  transition: border-color 0.14s ease;
+}
+
+.gate-diamond-svg {
+  color: var(--amber);
+  flex-shrink: 0;
+}
+
+.next-gate-label {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: var(--ink-muted);
+  line-height: 1;
+}
+
+.next-gate-dist {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--ink-primary);
+  line-height: 1;
+}
+
+.next-gate-pill.is-near {
+  border-color: rgba(56, 189, 248, 0.58);
+}
+
+.next-gate-pill.is-near .gate-diamond-svg,
+.next-gate-pill.is-near .next-gate-dist {
+  color: var(--cyan);
 }
 
 .hud-top-left {
@@ -1420,6 +1596,24 @@ body {
   gap: 8px;
 }
 
+@media (max-width: 1520px) {
+  .hud-top-right {
+    max-width: 390px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px 8px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .hud-top-center {
+    top: 78px;
+  }
+  .event-banner {
+    top: 156px;
+  }
+}
+
 @media (max-width: 980px) {
   .lobby-grid {
     grid-template-columns: 1fr;
@@ -1433,7 +1627,8 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .status-pill.is-drift,
   .status-pill.is-drift .status-pill-dot,
-  .speedo-card.redline::after {
+  .speedo-card.redline::after,
+  .mirror-threat.threat-alert {
     animation: none;
   }
   .speedo-card.redline::after {

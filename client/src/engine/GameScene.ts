@@ -33,6 +33,9 @@ interface PendingInputFrame {
   input: ControlInput;
 }
 
+const DRIFT_SPARK_COLORS = ['#2EE8FF', '#FF3B9A', '#FFB347'] as const;
+const SKID_SPACING_SQ = 1.45 * 1.45;
+
 export class GameScene {
   public readonly rendererMgr: RendererManager;
   public readonly perf: PerfMonitor;
@@ -62,6 +65,7 @@ export class GameScene {
 
   private snapshots: SnapshotSample[] = [];
   private scratchStates = new Map<number, VehicleNetState>();
+  private lastSkidPos = new Map<number, { x: number; z: number }>();
   private serverClockOffset: number | null = null;
   private latestPowerUps: PowerUpNodeState[] = [];
   private latestProjectiles: ProjectileState[] = [];
@@ -219,6 +223,7 @@ export class GameScene {
         inst.dispose();
         this.carVisuals.delete(slot);
         this.scratchStates.delete(slot);
+        this.lastSkidPos.delete(slot);
       }
     }
 
@@ -244,6 +249,7 @@ export class GameScene {
     }
     this.carVisuals.clear();
     this.scratchStates.clear();
+    this.lastSkidPos.clear();
     this.snapshots = [];
     this.pendingInputs = [];
     this.serverClockOffset = null;
@@ -263,6 +269,7 @@ export class GameScene {
     this.lowFpsTimer = 0;
     this.snapshots = [];
     this.pendingInputs = [];
+    this.lastSkidPos.clear();
     this.serverClockOffset = null;
     this.visualErrX = 0;
     this.visualErrY = 0;
@@ -566,6 +573,7 @@ export class GameScene {
     let focusCar: VehicleNetState | null = null;
 
     for (const [slot, inst] of this.carVisuals.entries()) {
+      inst.tagSprite.visible = slot !== this.localSlot;
       let drawState: VehicleNetState | null = null;
 
       if (slot === this.localSlot && !phoneActive && this.predictedCar) {
@@ -627,17 +635,70 @@ export class GameScene {
             0.4,
             1.1
           );
-          this.powerUpSystem.spawnParticle(
-            rearX,
-            drawState.y + 0.18,
-            rearZ,
-            -fx * (5 + Math.random() * 4) + (Math.random() - 0.5) * 3.2,
-            1.6 + Math.random() * 2.2,
-            -fz * (5 + Math.random() * 4) + (Math.random() - 0.5) * 3.2,
-            '#FFB347',
-            0.22 + Math.random() * 0.08,
-            0.62
-          );
+        }
+
+        if (this.powerUpSystem && drawState.grounded && drawState.drifting && drawState.speed > 25) {
+          const fx = Math.sin(drawState.yaw);
+          const fz = Math.cos(drawState.yaw);
+          const rx = -fz;
+          const rz = fx;
+          const rearDist = -1.45;
+          const halfTrack = 0.85;
+          const rearX = drawState.x + fx * rearDist;
+          const rearZ = drawState.z + fz * rearDist;
+
+          let last = this.lastSkidPos.get(slot);
+          if (!last) {
+            last = { x: rearX, z: rearZ };
+            this.lastSkidPos.set(slot, last);
+            this.powerUpSystem.spawnSkidMark(
+              rearX + rx * halfTrack,
+              drawState.y,
+              rearZ + rz * halfTrack,
+              drawState.yaw
+            );
+            this.powerUpSystem.spawnSkidMark(
+              rearX - rx * halfTrack,
+              drawState.y,
+              rearZ - rz * halfTrack,
+              drawState.yaw
+            );
+          } else {
+            const dx = rearX - last.x;
+            const dz = rearZ - last.z;
+            if (dx * dx + dz * dz >= SKID_SPACING_SQ) {
+              last.x = rearX;
+              last.z = rearZ;
+              this.powerUpSystem.spawnSkidMark(
+                rearX + rx * halfTrack,
+                drawState.y,
+                rearZ + rz * halfTrack,
+                drawState.yaw
+              );
+              this.powerUpSystem.spawnSkidMark(
+                rearX - rx * halfTrack,
+                drawState.y,
+                rearZ - rz * halfTrack,
+                drawState.yaw
+              );
+            }
+          }
+
+          if (Math.random() < 0.35) {
+            const side = Math.random() < 0.5 ? halfTrack : -halfTrack;
+            const sparkColor = DRIFT_SPARK_COLORS[(Math.random() * 3) | 0];
+            this.powerUpSystem.spawnParticle(
+              rearX + rx * side,
+              drawState.y + 0.16,
+              rearZ + rz * side,
+              -fx * (6 + Math.random() * 5) + (Math.random() - 0.5) * 3.5,
+              1.8 + Math.random() * 2.6,
+              -fz * (6 + Math.random() * 5) + (Math.random() - 0.5) * 3.5,
+              sparkColor,
+              0.2 + Math.random() * 0.1,
+              0.68
+            );
+          }
         }
       }
     }

@@ -57,17 +57,24 @@ export function buildInstancedGltfProp(
     const geo = srcMesh.geometry.clone();
     disposablesGeo.push(geo);
 
+    const groundMat = (src: THREE.Material): THREE.Material => {
+      const cloned = src.clone();
+      if (cloned instanceof THREE.MeshStandardMaterial) {
+        cloned.roughness = Math.max(0.76, cloned.roughness ?? 0.8);
+        cloned.envMapIntensity = 0.42;
+        if (!cloned.map && cloned.color.r > 0.92 && cloned.color.g > 0.92 && cloned.color.b > 0.92) {
+          cloned.color.set('#7d8799');
+        }
+      }
+      disposablesMat.push(cloned);
+      return cloned;
+    };
+
     let mat: THREE.Material | THREE.Material[];
     if (Array.isArray(srcMesh.material)) {
-      mat = srcMesh.material.map((m) => {
-        const cloned = m.clone();
-        disposablesMat.push(cloned);
-        return cloned;
-      });
+      mat = srcMesh.material.map(groundMat);
     } else {
-      const cloned = srcMesh.material.clone();
-      disposablesMat.push(cloned);
-      mat = cloned;
+      mat = groundMat(srcMesh.material);
     }
 
     const inst = new THREE.InstancedMesh(geo, mat, transforms.length);

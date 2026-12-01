@@ -126,8 +126,8 @@ export class TrackBuilder {
     canvas.height = 512;
     const ctx = canvas.getContext('2d')!;
 
-    // Damp asphalt base (#9a9a9a..#b8b8b8)
-    ctx.fillStyle = '#a8a8a8';
+    // Smooth damp dark asphalt base (95..140)
+    ctx.fillStyle = 'rgb(116,116,116)';
     ctx.fillRect(0, 0, 512, 512);
 
     let seed = 4242;
@@ -136,13 +136,18 @@ export class TrackBuilder {
       return (seed - 1) / 2147483646;
     };
 
-    // Subtle damp variation bands & micro-speckle
+    // Subtle damp variation & sleek glossy wet tire-track bands (20..42 core) along the 4 lanes
     for (const laneX of [48, 152, 272, 376]) {
       const band = ctx.createLinearGradient(laneX, 0, laneX + 88, 0);
-      band.addColorStop(0, '#b8b8b8');
-      band.addColorStop(0.5, '#9a9a9a');
-      band.addColorStop(1, '#b8b8b8');
-      ctx.globalAlpha = 0.45;
+      band.addColorStop(0, 'rgb(138,138,138)');
+      band.addColorStop(0.24, 'rgb(96,96,96)');
+      band.addColorStop(0.32, 'rgb(34,34,34)');
+      band.addColorStop(0.4, 'rgb(98,98,98)');
+      band.addColorStop(0.6, 'rgb(98,98,98)');
+      band.addColorStop(0.68, 'rgb(30,30,30)');
+      band.addColorStop(0.76, 'rgb(96,96,96)');
+      band.addColorStop(1, 'rgb(138,138,138)');
+      ctx.globalAlpha = 0.55;
       ctx.fillStyle = band;
       ctx.fillRect(laneX, 0, 88, 512);
     }
@@ -151,29 +156,29 @@ export class TrackBuilder {
     for (let i = 0; i < 1600; i++) {
       const x = rand() * 512;
       const y = rand() * 512;
-      const v = Math.round(154 + rand() * 30); // #9a..#b8
+      const v = Math.round(98 + rand() * 38); // 98..136 damp asphalt micro-grain
       ctx.fillStyle = `rgb(${v},${v},${v})`;
-      ctx.fillRect(x, y, 3, 3);
+      ctx.fillRect(x, y, 2, 4);
     }
 
-    // Deterministic smooth wet puddles (#141414..#2e2e2e) along the 4 racing lanes
+    // Sleek longitudinal wet specular sheen streaks (rx=8..16, ry=180..360, ry > rx * 10)
     const laneCenters = [88, 194, 316, 420];
     for (let i = 0; i < 26; i++) {
       const lane = laneCenters[i % laneCenters.length];
-      const cx = lane + (rand() - 0.5) * 44;
+      const cx = lane + (rand() - 0.5) * 40;
       const cy = rand() * 512;
-      const rx = 20 + rand() * 26;
-      const ry = 46 + rand() * 78;
-      const core = Math.round(20 + rand() * 26); // #14..#2e
+      const rx = 8 + rand() * 8;
+      const ry = 180 + rand() * 180;
+      const core = Math.round(20 + rand() * 22); // 20..42 glossy wet sheen
 
       for (const offsetY of [-512, 0, 512]) {
         ctx.save();
         ctx.translate(cx, cy + offsetY);
         ctx.scale(rx, ry);
-        const grad = ctx.createRadialGradient(0, 0, 0.15, 0, 0, 1);
-        grad.addColorStop(0, `rgba(${core},${core},${core},0.96)`);
-        grad.addColorStop(0.62, `rgba(${core + 10},${core + 10},${core + 10},0.82)`);
-        grad.addColorStop(1, 'rgba(168,168,168,0)');
+        const grad = ctx.createRadialGradient(0, 0, 0.08, 0, 0, 1);
+        grad.addColorStop(0, `rgba(${core},${core},${core},0.88)`);
+        grad.addColorStop(0.55, `rgba(${core + 14},${core + 14},${core + 14},0.52)`);
+        grad.addColorStop(1, 'rgba(116,116,116,0)');
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.arc(0, 0, 1, 0, Math.PI * 2);
@@ -211,21 +216,22 @@ export class TrackBuilder {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
-    // Advance seed past damp micro-speckle so reflection streaks align with puddle lanes
+    // Advance seed past damp micro-speckle so reflection streaks align with wet sheen lanes
     for (let i = 0; i < 1600; i++) {
       rand();
       rand();
       rand();
     }
 
+    // Long, narrow vertical neon/sunset reflection streaks along the 4 lanes (zero dots/ovals)
     const laneCenters = [88, 194, 316, 420];
     for (let i = 0; i < 26; i++) {
       const lane = laneCenters[i % laneCenters.length];
-      const cx = lane + (rand() - 0.5) * 44;
+      const cx = lane + (rand() - 0.5) * 40;
       const cy = rand() * 512;
-      const rx = 20 + rand() * 26;
-      const ry = 46 + rand() * 78;
-      rand();
+      const rx = 7 + rand() * 6; // 7..13
+      const ry = 160 + rand() * 160; // 160..320
+      const alpha = 0.16 + rand() * 0.12; // 0.16..0.28
 
       const hex = palette[i % palette.length];
       const r = parseInt(hex.slice(1, 3), 16);
@@ -235,10 +241,10 @@ export class TrackBuilder {
       for (const offsetY of [-512, 0, 512]) {
         ctx.save();
         ctx.translate(cx, cy + offsetY);
-        ctx.scale(rx * 0.55, ry * 0.92);
-        const grad = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1);
-        grad.addColorStop(0, `rgba(${r},${g},${b},0.42)`);
-        grad.addColorStop(0.55, `rgba(${r},${g},${b},0.16)`);
+        ctx.scale(rx, ry);
+        const grad = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
+        grad.addColorStop(0, `rgba(${r},${g},${b},${alpha.toFixed(3)})`);
+        grad.addColorStop(0.5, `rgba(${r},${g},${b},${(alpha * 0.42).toFixed(3)})`);
         grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
         ctx.fillStyle = grad;
         ctx.beginPath();
@@ -510,32 +516,150 @@ export class TrackBuilder {
     this.group.add(discSprite);
   }
 
+  private createSkylineTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.clearRect(0, 0, 1024, 256);
+
+    let seed = 8080;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    const windowColors = ['#2EE8FF', '#FF3B9A', '#FFB347'];
+    let x = 0;
+    while (x < 1024) {
+      const bWidth = Math.round(18 + rand() * 34);
+      const bHeight = Math.round(78 + rand() * 146);
+      const topY = 256 - bHeight;
+
+      // Dark skyscraper silhouette (wrapping cleanly at x=1024)
+      const shade = Math.round(8 + rand() * 10);
+      const fill = `rgb(${shade},${shade + 3},${shade + 12})`;
+      ctx.fillStyle = fill;
+      ctx.fillRect(x, topY, bWidth + 1, bHeight);
+      if (x + bWidth > 1024) {
+        ctx.fillRect(0, topY, x + bWidth - 1024, bHeight);
+      }
+
+      // Optional stepped crown / spire on taller towers
+      if (bHeight > 165 && rand() > 0.45) {
+        const crownW = Math.max(6, Math.round(bWidth * 0.45));
+        const crownH = Math.round(10 + rand() * 18);
+        const crownX = x + Math.round((bWidth - crownW) * 0.5);
+        ctx.fillRect(crownX, topY - crownH, crownW, crownH);
+        if (crownX + crownW > 1024) {
+          ctx.fillRect(0, topY - crownH, crownX + crownW - 1024, crownH);
+        }
+      }
+
+      // Tiny lit office windows
+      const winColor = windowColors[Math.floor(rand() * windowColors.length)];
+      const altColor = windowColors[Math.floor(rand() * windowColors.length)];
+      for (let wy = topY + 8; wy < 246; wy += 9) {
+        if (rand() < 0.25) continue;
+        for (let wx = x + 4; wx < x + bWidth - 5; wx += 6) {
+          if (rand() < 0.42) {
+            ctx.fillStyle = rand() < 0.78 ? winColor : altColor;
+            const drawX = wx >= 1024 ? wx - 1024 : wx;
+            ctx.fillRect(drawX, wy, 3, 4);
+          }
+        }
+      }
+
+      x += bWidth - Math.round(rand() * 3);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.repeat.set(4, 1);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return this.trackTex(tex);
+  }
+
   private buildEnvironment(): void {
+    const kind = this.track.theme.sceneryKind;
     const groundGeo = this.trackGeo(new THREE.PlaneGeometry(1800, 1800));
     groundGeo.rotateX(-Math.PI / 2);
-    const groundMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: this.track.theme.groundHex,
-        roughness: 0.95,
-        metalness: 0.05
-      })
-    );
+
+    const groundSpec =
+      kind === 'harbor'
+        ? { color: '#162536', roughness: 0.16, metalness: 0.72 }
+        : kind === 'canyon'
+          ? { color: '#2A231E', roughness: 0.92, metalness: 0.04 }
+          : { color: '#0D111C', roughness: 0.42, metalness: 0.32 };
+
+    const groundMat = this.trackMat(new THREE.MeshStandardMaterial(groundSpec));
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.position.set(0, -0.35, -215);
     ground.castShadow = false;
     ground.receiveShadow = true;
     this.group.add(ground);
 
-    // Subtle spatial reference grid for speed sensation
-    const grid = new THREE.GridHelper(1500, 60, 0x2c3444, 0x1e2430);
-    grid.position.set(0, -0.25, -215);
-    this.trackGeo(grid.geometry);
-    if (Array.isArray(grid.material)) {
-      for (const m of grid.material) this.trackMat(m);
+    // 360-degree Horizon Silhouette Ring
+    if (kind === 'gridway') {
+      const height = 115;
+      const skylineTex = this.createSkylineTexture();
+      const horizonGeo = this.trackGeo(new THREE.CylinderGeometry(580, 580, height, 72, 1, true));
+      const horizonMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          map: skylineTex,
+          emissive: '#ffffff',
+          emissiveMap: skylineTex,
+          emissiveIntensity: 0.85,
+          roughness: 0.85,
+          metalness: 0.1,
+          alphaTest: 0.5,
+          side: THREE.BackSide,
+          fog: true
+        })
+      );
+      const horizon = new THREE.Mesh(horizonGeo, horizonMat);
+      horizon.position.set(0, height * 0.5 - 5, -215);
+      horizon.castShadow = false;
+      horizon.receiveShadow = false;
+      this.group.add(horizon);
     } else {
-      this.trackMat(grid.material);
+      const height = 84;
+      const horizonGeo = this.trackGeo(new THREE.CylinderGeometry(580, 580, height, 72, 1, true));
+      const posAttr = horizonGeo.getAttribute('position');
+      for (let i = 0; i < posAttr.count; i++) {
+        const vy = posAttr.getY(i);
+        if (vy > 0) {
+          const vx = posAttr.getX(i);
+          const vz = posAttr.getZ(i);
+          const angle = Math.atan2(vx, vz);
+          const ridge =
+            Math.sin(angle * 3) * 18 +
+            Math.cos(angle * 7 + 1.1) * 11 +
+            Math.sin(angle * 13) * 6;
+          posAttr.setY(i, vy + ridge);
+        }
+      }
+      posAttr.needsUpdate = true;
+      horizonGeo.computeVertexNormals();
+
+      const horizonMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: kind === 'harbor' ? '#1C1524' : '#24232A',
+          roughness: 0.95,
+          metalness: 0.04,
+          side: THREE.BackSide,
+          fog: true
+        })
+      );
+      const horizon = new THREE.Mesh(horizonGeo, horizonMat);
+      horizon.position.set(0, height * 0.5 - 8, -215);
+      horizon.castShadow = false;
+      horizon.receiveShadow = false;
+      this.group.add(horizon);
     }
-    this.group.add(grid);
   }
 
   private buildRoadAndCurbs(): void {
@@ -627,7 +751,7 @@ export class TrackBuilder {
         metalness: roadMetalness,
         emissive: '#ffffff',
         emissiveMap: this.createRoadEmissiveTexture(),
-        emissiveIntensity: kind === 'gridway' ? 0.55 : kind === 'harbor' ? 0.32 : 0.16
+        emissiveIntensity: kind === 'gridway' ? 0.38 : kind === 'harbor' ? 0.22 : 0.12
       })
     );
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -939,7 +1063,7 @@ export class TrackBuilder {
       new THREE.MeshStandardMaterial({
         color: primaryHex,
         emissive: primaryHex,
-        emissiveIntensity: 3.0,
+        emissiveIntensity: 2.2,
         roughness: 0.2,
         toneMapped: false
       })
@@ -948,7 +1072,7 @@ export class TrackBuilder {
       new THREE.MeshStandardMaterial({
         color: secondaryHex,
         emissive: secondaryHex,
-        emissiveIntensity: 3.0,
+        emissiveIntensity: 2.2,
         roughness: 0.2,
         toneMapped: false
       })
@@ -1105,7 +1229,7 @@ export class TrackBuilder {
         map: chevronTex,
         emissive: '#ffffff',
         emissiveMap: chevronTex,
-        emissiveIntensity: 1.8,
+        emissiveIntensity: 1.05,
         roughness: 0.35,
         toneMapped: false
       })
@@ -1244,7 +1368,7 @@ export class TrackBuilder {
       new THREE.MeshStandardMaterial({
         color: lampHex,
         emissive: lampHex,
-        emissiveIntensity: 3.2,
+        emissiveIntensity: 2.2,
         roughness: 0.2,
         toneMapped: false
       })

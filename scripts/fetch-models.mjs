@@ -8,10 +8,12 @@ const publicDir = path.join(root, 'client', 'public');
 const dracoDest = path.join(publicDir, 'draco', 'gltf');
 const modelsDest = path.join(publicDir, 'models');
 const envDest = path.join(modelsDest, 'env');
+const envTexDest = path.join(envDest, 'Textures');
 
 fs.mkdirSync(dracoDest, { recursive: true });
 fs.mkdirSync(modelsDest, { recursive: true });
 fs.mkdirSync(envDest, { recursive: true });
+fs.mkdirSync(envTexDest, { recursive: true });
 
 // 1. Copy local Draco decoder files from node_modules/three
 const dracoSrc = path.join(root, 'node_modules', 'three', 'examples', 'jsm', 'libs', 'draco', 'gltf');
@@ -129,6 +131,18 @@ for (const item of DOWNLOADS) {
   assertGlbMagic(buf, path.basename(item.dest));
   fs.writeFileSync(item.dest, buf);
   console.log(`[FETCH] ${path.relative(publicDir, item.dest)} (${Math.round(buf.length / 1024)} KB)`);
+}
+
+// Download Kenney shared colormap texture referenced by Starter-Kit GLBs
+{
+  const texUrl = 'https://raw.githubusercontent.com/KenneyNL/Starter-Kit-City-Builder/main/models/Textures/colormap.png';
+  const texRes = await fetch(texUrl);
+  if (!texRes.ok) throw new Error(`Failed ${texUrl}: HTTP ${texRes.status}`);
+  const texBuf = Buffer.from(await texRes.arrayBuffer());
+  if (texBuf.length < 500) throw new Error(`colormap.png too small (${texBuf.length} bytes)`);
+  const texOut = path.join(envTexDest, 'colormap.png');
+  fs.writeFileSync(texOut, texBuf);
+  console.log(`[FETCH] ${path.relative(publicDir, texOut)} (${Math.round(texBuf.length / 1024)} KB)`);
 }
 
 // 3. Inspect ferrari.glb & sample env GLB JSON headers

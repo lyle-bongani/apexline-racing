@@ -23,6 +23,10 @@ const RPM_ARC_LEN = 226.19;
 const MAX_GAUGE_KMH = 360;
 const NITRO_SEGMENT_COUNT = 10;
 const LADDER_MAX_ROWS = 6;
+const MIRROR_MAX_DOTS = 6;
+const MIRROR_RANGE_M = 85;
+const MIRROR_THREAT_M = 30;
+const MIRROR_WIDTH_PX = 224;
 
 interface LadderRowRef {
   rowEl: HTMLDivElement;
@@ -36,6 +40,17 @@ interface LadderRowRef {
   lastName: string;
   lastGapText: string;
   lastIsSelf: boolean;
+}
+
+interface MirrorDotRef {
+  el: HTMLSpanElement;
+  lastVisible: boolean;
+  lastX: number;
+  lastY: number;
+  lastScaleIdx: number;
+  lastColor: string;
+  lastClose: boolean;
+  lastFar: boolean;
 }
 
 function compareCarsByRank(a: VehicleNetState, b: VehicleNetState): number {
@@ -63,6 +78,12 @@ const SVG_PODIUM_TROPHY =
 
 const SVG_PODIUM_MEDAL =
   '<svg class="podium-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.21 15 2.66 7.14a2 2 0 0 1 .13-2.2L4.4 2.8A2 2 0 0 1 6 2h12a2 2 0 0 1 1.6.8l1.6 2.14a2 2 0 0 1 .14 2.2L16.79 15"/><path d="M11 12 5.12 2.2"/><path d="m13 12 5.88-9.8"/><path d="M8 7h8"/><circle cx="12" cy="17" r="5"/><path d="M12 18v-2h-.5"/></svg>';
+
+const SVG_THREAT_CHEVRON =
+  '<svg id="hud-mirror-threat" class="mirror-threat" width="22" height="12" viewBox="0 0 22 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 2 11 7 19 2"/><polyline points="6 6 11 10 16 6"/></svg>';
+
+const SVG_GATE_DIAMOND =
+  '<svg class="gate-diamond-svg" width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><polygon points="6,1 11,6 6,11 1,6" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.5"/></svg>';
 
 function buildGaugeTicks(): string {
   const cx = 92;
@@ -113,6 +134,15 @@ export class RaceHud {
   private ladderEl!: HTMLDivElement;
   private readonly ladderRows: LadderRowRef[] = [];
   private lastLadderVisible = false;
+  private mirrorEl!: HTMLDivElement;
+  private mirrorDotsEl!: HTMLDivElement;
+  private mirrorThreatEl!: SVGElement;
+  private readonly mirrorDots: MirrorDotRef[] = [];
+  private nextGateEl!: HTMLDivElement;
+  private nextGateDistEl!: HTMLSpanElement;
+  private lastMirrorThreat = false;
+  private lastGateDist = -1;
+  private lastGateNear = false;
 
   // Cached DOM refs for zero-thrash updates
   private rankNumEl!: HTMLElement;
@@ -218,6 +248,23 @@ export class RaceHud {
           </div>
           <div class="minimap-box">
             <canvas id="hud-minimap" class="minimap-canvas" width="120" height="120"></canvas>
+          </div>
+        </div>
+
+        <div class="hud-top-center">
+          <div class="rear-mirror" id="hud-rear-mirror" aria-label="Rear proximity radar">
+            <div class="rear-mirror-lanes" aria-hidden="true">
+              <span class="mirror-lane-tick is-left"></span>
+              <span class="mirror-lane-tick is-center"></span>
+              <span class="mirror-lane-tick is-right"></span>
+            </div>
+            <div class="rear-mirror-dots" id="hud-rear-mirror-dots"></div>
+            <div class="mirror-threat-slot" aria-hidden="true">${SVG_THREAT_CHEVRON}</div>
+          </div>
+          <div class="next-gate-pill" id="hud-next-gate">
+            ${SVG_GATE_DIAMOND}
+            <span class="next-gate-label">NEXT GATE</span>
+            <span class="next-gate-dist tabular" id="hud-next-gate-dist">0m</span>
           </div>
         </div>
 
@@ -339,6 +386,28 @@ export class RaceHud {
     this.perfDiagEl = this.el.querySelector('#perf-diag-text') as HTMLDivElement;
     this.perfCopyBtn = this.el.querySelector('#perf-copy-btn') as HTMLButtonElement;
     this.ladderEl = this.el.querySelector('#hud-standings-ladder') as HTMLDivElement;
+    this.mirrorEl = this.el.querySelector('#hud-rear-mirror') as HTMLDivElement;
+    this.mirrorDotsEl = this.el.querySelector('#hud-rear-mirror-dots') as HTMLDivElement;
+    this.mirrorThreatEl = this.el.querySelector('#hud-mirror-threat') as SVGElement;
+    this.nextGateEl = this.el.querySelector('#hud-next-gate') as HTMLDivElement;
+    this.nextGateDistEl = this.el.querySelector('#hud-next-gate-dist') as HTMLSpanElement;
+
+    for (let i = 0; i < MIRROR_MAX_DOTS; i++) {
+      const dotEl = document.createElement('span');
+      dotEl.className = 'mirror-dot';
+      dotEl.style.display = 'none';
+      this.mirrorDotsEl.appendChild(dotEl);
+      this.mirrorDots.push({
+        el: dotEl,
+        lastVisible: false,
+        lastX: -1,
+        lastY: -1,
+        lastScaleIdx: -1,
+        lastColor: '',
+        lastClose: false,
+        lastFar: false
+      });
+    }
 
     for (let i = 0; i < LADDER_MAX_ROWS; i++) {
       const rowEl = document.createElement('div');
@@ -451,6 +520,21 @@ export class RaceHud {
       this.slotNames.set(s.slot, s.name);
     }
     this.carTrackers.clear();
+    this.lastGateDist = -1;
+    this.lastGateNear = false;
+    this.nextGateEl.classList.remove('is-near');
+    this.nextGateDistEl.textContent = '0m';
+    this.lastMirrorThreat = false;
+    this.mirrorEl.classList.remove('has-threat');
+    this.mirrorThreatEl.classList.remove('threat-alert');
+    this.mirrorThreatEl.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < this.mirrorDots.length; i++) {
+      const dot = this.mirrorDots[i];
+      if (dot.lastVisible) {
+        dot.lastVisible = false;
+        dot.el.style.display = 'none';
+      }
+    }
     this.clearCenterOverlay();
   }
 
@@ -686,7 +770,128 @@ export class RaceHud {
     }
 
     this.updateStandingsLadder(car, allCars);
+    this.updateRearMirror(car, track, allCars);
+    this.updateNextGate(car, track);
     this.drawMinimap(track, allCars, car.slot);
+  }
+
+  private updateRearMirror(
+    car: VehicleNetState,
+    track: TrackGeometryData,
+    allCars: VehicleNetState[]
+  ): void {
+    const trackLen = track.length;
+    let dotIdx = 0;
+    let closestBehind = Infinity;
+
+    if (trackLen > 0 && allCars.length > 1 && Number.isFinite(car.s)) {
+      const samples = track.samples;
+      const samplesLen = samples.length;
+      const halfTrack = Math.max(track.width * 0.55, 8);
+      let pLat = 0;
+      if (samplesLen > 0) {
+        const pIdx = ((car.trackIndex % samplesLen) + samplesLen) % samplesLen;
+        const pSp = samples[pIdx];
+        const pMag = Math.hypot(pSp.tx, pSp.tz) || 1;
+        pLat = (car.x - pSp.x) * (-pSp.tz / pMag) + (car.z - pSp.z) * (pSp.tx / pMag);
+      }
+
+      const mirrorCenter = MIRROR_WIDTH_PX * 0.5;
+      const mirrorHalfSpan = mirrorCenter - 18;
+
+      for (let i = 0; i < allCars.length; i++) {
+        const rival = allCars[i];
+        if (rival.slot === car.slot || !Number.isFinite(rival.s)) continue;
+
+        const behindDist = (((car.s - rival.s) % trackLen) + trackLen) % trackLen;
+        if (behindDist <= 0 || behindDist > MIRROR_RANGE_M) continue;
+
+        if (behindDist < closestBehind) closestBehind = behindDist;
+        if (dotIdx >= MIRROR_MAX_DOTS) continue;
+
+        let relU = 0;
+        if (samplesLen > 0) {
+          const rIdx = ((rival.trackIndex % samplesLen) + samplesLen) % samplesLen;
+          const rSp = samples[rIdx];
+          const rMag = Math.hypot(rSp.tx, rSp.tz) || 1;
+          const rLat = (rival.x - rSp.x) * (-rSp.tz / rMag) + (rival.z - rSp.z) * (rSp.tx / rMag);
+          relU = Math.max(-1, Math.min(1, (rLat - pLat) / halfTrack));
+        }
+
+        const prox = 1 - behindDist / MIRROR_RANGE_M;
+        const xPx = Math.round(mirrorCenter + relU * mirrorHalfSpan);
+        const yPx = Math.round(8 + prox * 14);
+        const isClose = behindDist <= MIRROR_THREAT_M;
+        const isFar = behindDist > 55;
+        const scaleIdx = isClose ? 2 : isFar ? 0 : 1;
+
+        const dot = this.mirrorDots[dotIdx];
+        if (!dot.lastVisible) {
+          dot.lastVisible = true;
+          dot.el.style.display = 'block';
+        }
+        if (xPx !== dot.lastX || yPx !== dot.lastY || scaleIdx !== dot.lastScaleIdx) {
+          dot.lastX = xPx;
+          dot.lastY = yPx;
+          dot.lastScaleIdx = scaleIdx;
+          const scaleVal = scaleIdx === 2 ? 1.2 : scaleIdx === 0 ? 0.8 : 1;
+          dot.el.style.transform = `translate3d(${xPx}px,${yPx}px,0) scale(${scaleVal})`;
+        }
+
+        const color = this.slotColors.get(rival.slot) ?? '#E5A93C';
+        if (color !== dot.lastColor) {
+          dot.lastColor = color;
+          dot.el.style.backgroundColor = color;
+        }
+        if (isClose !== dot.lastClose) {
+          dot.lastClose = isClose;
+          dot.el.classList.toggle('is-close', isClose);
+        }
+        if (isFar !== dot.lastFar) {
+          dot.lastFar = isFar;
+          dot.el.classList.toggle('is-far', isFar);
+        }
+
+        dotIdx++;
+      }
+    }
+
+    for (let i = dotIdx; i < MIRROR_MAX_DOTS; i++) {
+      const dot = this.mirrorDots[i];
+      if (dot.lastVisible) {
+        dot.lastVisible = false;
+        dot.el.style.display = 'none';
+      }
+    }
+
+    const hasThreat = closestBehind <= MIRROR_THREAT_M;
+    if (hasThreat !== this.lastMirrorThreat) {
+      this.lastMirrorThreat = hasThreat;
+      this.mirrorEl.classList.toggle('has-threat', hasThreat);
+      this.mirrorThreatEl.classList.toggle('threat-alert', hasThreat);
+      this.mirrorThreatEl.setAttribute('aria-hidden', hasThreat ? 'false' : 'true');
+    }
+  }
+
+  private updateNextGate(car: VehicleNetState, track: TrackGeometryData): void {
+    let gateDist = 0;
+    if (track.length > 0 && Number.isFinite(car.s)) {
+      const gateCount = track.checkpoints > 0 ? track.checkpoints : 6;
+      const sectorLen = track.length / gateCount;
+      const sWrapped = ((car.s % track.length) + track.length) % track.length;
+      const rem = sWrapped % sectorLen;
+      gateDist = Math.max(0, Math.round(sectorLen - rem));
+    }
+
+    if (gateDist !== this.lastGateDist) {
+      this.lastGateDist = gateDist;
+      this.nextGateDistEl.textContent = `${gateDist}m`;
+      const isNear = gateDist > 0 && gateDist <= 45;
+      if (isNear !== this.lastGateNear) {
+        this.lastGateNear = isNear;
+        this.nextGateEl.classList.toggle('is-near', isNear);
+      }
+    }
   }
 
   private updateStandingsLadder(localCar: VehicleNetState, allCars: VehicleNetState[]): void {

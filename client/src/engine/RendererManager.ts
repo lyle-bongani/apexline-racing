@@ -22,6 +22,7 @@ export class RendererManager {
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
   private useBloom = true;
+  private bloomScale = 0.35;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -31,7 +32,7 @@ export class RendererManager {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 0.94;
 
     this.scene = new THREE.Scene();
 
@@ -40,16 +41,16 @@ export class RendererManager {
     const roomEnv = new RoomEnvironment();
     this.envRT = pmrem.fromScene(roomEnv, 0.04);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.72;
+    this.scene.environmentIntensity = 0.58;
     roomEnv.dispose();
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(64, window.innerWidth / Math.max(1, window.innerHeight), 0.3, 950);
 
-    this.ambientLight = new THREE.HemisphereLight('#d8e2ff', '#1b202a', 1.15);
+    this.ambientLight = new THREE.HemisphereLight('#d8e2ff', '#1b202a', 0.58);
     this.scene.add(this.ambientLight);
 
-    this.sunLight = new THREE.DirectionalLight('#ffdcb3', 1.85);
+    this.sunLight = new THREE.DirectionalLight('#ffdcb3', 1.22);
     this.sunLight.position.set(120, 140, -100);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.camera.near = 10;
@@ -67,12 +68,12 @@ export class RendererManager {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(
-        Math.max(1, Math.floor(window.innerWidth * 0.5)),
-        Math.max(1, Math.floor(window.innerHeight * 0.5))
+        Math.max(1, Math.floor(window.innerWidth * this.bloomScale)),
+        Math.max(1, Math.floor(window.innerHeight * this.bloomScale))
       ),
-      0.78,
-      0.58,
-      0.78
+      0.46,
+      0.42,
+      1.15
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -94,17 +95,19 @@ export class RendererManager {
     } else if (preset === 'medium') {
       this.useBloom = true;
       this.bloomPass.enabled = true;
-      this.bloomPass.strength = 0.78;
-      this.bloomPass.radius = 0.58;
-      this.bloomPass.threshold = 0.78;
+      this.bloomScale = 0.35;
+      this.bloomPass.threshold = 1.15;
+      this.bloomPass.strength = 0.46;
+      this.bloomPass.radius = 0.42;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
       this.renderer.shadowMap.enabled = false;
     } else {
       this.useBloom = true;
       this.bloomPass.enabled = true;
-      this.bloomPass.strength = 0.98;
-      this.bloomPass.radius = 0.68;
-      this.bloomPass.threshold = 0.70;
+      this.bloomScale = 0.5;
+      this.bloomPass.threshold = 1.10;
+      this.bloomPass.strength = 0.62;
+      this.bloomPass.radius = 0.50;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -135,7 +138,7 @@ export class RendererManager {
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
-    this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+    this.bloomPass.setSize(Math.max(1, Math.floor(w * this.bloomScale)), Math.max(1, Math.floor(h * this.bloomScale)));
   }
 
   updateSunFollow(x: number, z: number): void {

@@ -15,6 +15,7 @@ const POWERUP_COLORS: Record<PowerUpType, string> = {
 };
 
 const MAX_PARTICLES = 360;
+const MAX_SKIDS = 220;
 
 interface ParticleSlot {
   active: boolean;
@@ -116,6 +117,21 @@ export class PowerUpSystem {
   private particleCursor = 0;
   private dummy = new THREE.Object3D();
 
+  // Pooled drift skid marks via single InstancedMesh (zero GC)
+  private skidGeo = new THREE.PlaneGeometry(0.42, 1.85);
+  private skidMat = new THREE.MeshBasicMaterial({
+    color: '#090b10',
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1
+  });
+  private skidInstanced: THREE.InstancedMesh;
+  private skidCursor = 0;
+  private skidDirty = false;
+  private skidDummy = new THREE.Object3D();
+
   constructor(track: TrackGeometryData) {
     this.ringGeo.rotateX(-Math.PI / 2);
     this.innerRingGeo.rotateX(-Math.PI / 2);
@@ -211,6 +227,29 @@ export class PowerUpSystem {
       this.particleInstanced.setColorAt(i, zeroColor);
     }
     this.group.add(this.particleInstanced);
+
+    this.skidGeo.rotateX(-Math.PI / 2);
+    this.skidInstanced = new THREE.InstancedMesh(this.skidGeo, this.skidMat, MAX_SKIDS);
+    this.skidInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.skidInstanced.frustumCulled = false;
+
+    this.skidDummy.position.set(0, -999, 0);
+    this.skidDummy.scale.set(0, 0, 0);
+    this.skidDummy.updateMatrix();
+    for (let i = 0; i < MAX_SKIDS; i++) {
+      this.skidInstanced.setMatrixAt(i, this.skidDummy.matrix);
+    }
+    this.group.add(this.skidInstanced);
+  }
+
+  spawnSkidMark(x: number, y: number, z: number, yaw: number): void {
+    this.skidDummy.position.set(x, y + 0.035, z);
+    this.skidDummy.rotation.set(0, yaw, 0);
+    this.skidDummy.scale.set(1, 1, 1);
+    this.skidDummy.updateMatrix();
+    this.skidInstanced.setMatrixAt(this.skidCursor, this.skidDummy.matrix);
+    this.skidCursor = (this.skidCursor + 1) % MAX_SKIDS;
+    this.skidDirty = true;
   }
 
   spawnParticle(
@@ -514,6 +553,11 @@ export class PowerUpSystem {
         this.particleInstanced.instanceColor.needsUpdate = true;
       }
     }
+
+    if (this.skidDirty) {
+      this.skidInstanced.instanceMatrix.needsUpdate = true;
+      this.skidDirty = false;
+    }
   }
 
   dispose(): void {
@@ -530,6 +574,8 @@ export class PowerUpSystem {
     this.innerRingGeo.dispose();
     this.particleGeo.dispose();
     this.particleMat.dispose();
+    this.skidGeo.dispose();
+    this.skidMat.dispose();
     for (const r of this.shockwaveRings) {
       this.group.remove(r.outerMesh, r.innerMesh);
       r.outerMat.dispose();

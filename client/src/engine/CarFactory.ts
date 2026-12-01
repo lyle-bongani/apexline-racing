@@ -21,6 +21,7 @@ export interface CarVisualInstance {
   frontWheelPivots: [THREE.Group, THREE.Group];
   wheels: THREE.Mesh[];
   tailLightMat: THREE.MeshStandardMaterial;
+  tailPoolMat?: THREE.MeshBasicMaterial;
   flameMeshes: [THREE.Mesh, THREE.Mesh];
   flameCoreMeshes?: [THREE.Mesh, THREE.Mesh];
   underglowMat?: THREE.MeshBasicMaterial;
@@ -110,6 +111,105 @@ function createUnderglowTexture(): THREE.CanvasTexture {
   ctx.arc(0, 0, 96, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createHeadlightConeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, 256, 256);
+
+  // UV v=1 (top of canvas, y=0) sits near the front bumper (+Z); y=256 is far forward
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(128 + side * 44, 118);
+    ctx.rotate(-side * 0.08);
+    ctx.scale(0.46, 1.05);
+    const beamGrad = ctx.createRadialGradient(0, -18, 4, 0, 0, 108);
+    beamGrad.addColorStop(0, 'rgba(234, 244, 255, 0.92)');
+    beamGrad.addColorStop(0.28, 'rgba(234, 244, 255, 0.56)');
+    beamGrad.addColorStop(0.62, 'rgba(234, 244, 255, 0.18)');
+    beamGrad.addColorStop(1, 'rgba(234, 244, 255, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 108, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Brighter inner hotspot right ahead of each LED strip
+    ctx.save();
+    ctx.translate(128 + side * 34, 46);
+    ctx.rotate(-side * 0.06);
+    ctx.scale(0.32, 0.65);
+    const coreGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, 54);
+    coreGrad.addColorStop(0, 'rgba(234, 244, 255, 0.85)');
+    coreGrad.addColorStop(0.45, 'rgba(234, 244, 255, 0.32)');
+    coreGrad.addColorStop(1, 'rgba(234, 244, 255, 0)');
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 54, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Smooth fade-in at bumper and gradual falloff forward to prevent quad seams
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-in';
+  const fadeMask = ctx.createLinearGradient(0, 0, 0, 256);
+  fadeMask.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  fadeMask.addColorStop(0.06, 'rgba(255, 255, 255, 1)');
+  fadeMask.addColorStop(0.45, 'rgba(255, 255, 255, 0.72)');
+  fadeMask.addColorStop(0.82, 'rgba(255, 255, 255, 0.22)');
+  fadeMask.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = fadeMask;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createTaillightPoolTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, 128, 128);
+
+  // Wide crimson reflection pool trailing behind the rear tail-light bar
+  ctx.save();
+  ctx.translate(64, 76);
+  ctx.scale(1.0, 0.9);
+  const poolGrad = ctx.createRadialGradient(0, 0, 6, 0, 0, 56);
+  poolGrad.addColorStop(0, 'rgba(255, 42, 77, 0.95)');
+  poolGrad.addColorStop(0.35, 'rgba(255, 42, 77, 0.56)');
+  poolGrad.addColorStop(0.72, 'rgba(255, 42, 77, 0.16)');
+  poolGrad.addColorStop(1, 'rgba(255, 42, 77, 0)');
+  ctx.fillStyle = poolGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, 56, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Subtle twin left/right tail-cluster reflections
+  for (const cx of [40, 88]) {
+    const sideGrad = ctx.createRadialGradient(cx, 88, 2, cx, 88, 28);
+    sideGrad.addColorStop(0, 'rgba(255, 42, 77, 0.45)');
+    sideGrad.addColorStop(0.55, 'rgba(255, 42, 77, 0.16)');
+    sideGrad.addColorStop(1, 'rgba(255, 42, 77, 0)');
+    ctx.fillStyle = sideGrad;
+    ctx.beginPath();
+    ctx.arc(cx, 88, 28, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -278,10 +378,26 @@ export class CarFactory {
     metalness: 0.85
   });
   private powerUpBadgeTextures: Record<PowerUpBadgeKind, THREE.CanvasTexture> | null = null;
+  private headlightTex: THREE.CanvasTexture | null = null;
+  private taillightPoolTex: THREE.CanvasTexture | null = null;
 
   constructor() {
     this.sharedWheelGeo.rotateZ(Math.PI / 2);
     this.sharedRimGeo.rotateZ(Math.PI / 2);
+  }
+
+  private getHeadlightTexture(): THREE.CanvasTexture {
+    if (!this.headlightTex) {
+      this.headlightTex = createHeadlightConeTexture();
+    }
+    return this.headlightTex;
+  }
+
+  private getTaillightPoolTexture(): THREE.CanvasTexture {
+    if (!this.taillightPoolTex) {
+      this.taillightPoolTex = createTaillightPoolTexture();
+    }
+    return this.taillightPoolTex;
   }
 
   private getPowerUpBadgeTextures(): Record<PowerUpBadgeKind, THREE.CanvasTexture> {
@@ -623,6 +739,64 @@ export class CarFactory {
     underglowMesh.receiveShadow = false;
     bodyGroup.add(underglowMesh);
 
+    // 12b. Projected twin headlight cones on wet asphalt
+    const headlightGeo = new THREE.PlaneGeometry(4.6, 15.5);
+    headlightGeo.rotateX(-Math.PI / 2);
+    disposablesGeo.push(headlightGeo);
+    const headlightMat = new THREE.MeshBasicMaterial({
+      map: this.getHeadlightTexture(),
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    });
+    disposablesMat.push(headlightMat);
+    const headlightMesh = new THREE.Mesh(headlightGeo, headlightMat);
+    headlightMesh.position.set(0, 0.06, 9.8);
+    headlightMesh.castShadow = false;
+    headlightMesh.receiveShadow = false;
+    root.add(headlightMesh);
+
+    // 12c. Crimson rear brake-light wet-asphalt reflection pool
+    const tailPoolGeo = new THREE.PlaneGeometry(3.4, 4.2);
+    tailPoolGeo.rotateX(-Math.PI / 2);
+    disposablesGeo.push(tailPoolGeo);
+    const tailPoolMat = new THREE.MeshBasicMaterial({
+      map: this.getTaillightPoolTexture(),
+      transparent: true,
+      opacity: 0.24,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    });
+    disposablesMat.push(tailPoolMat);
+    const tailPoolMesh = new THREE.Mesh(tailPoolGeo, tailPoolMat);
+    tailPoolMesh.position.set(0, 0.055, -3.8);
+    tailPoolMesh.castShadow = false;
+    tailPoolMesh.receiveShadow = false;
+    root.add(tailPoolMesh);
+
+    // 12d. Custom per-slot neon side-skirt trim strips
+    const sideSkirtTrimGeo = new THREE.BoxGeometry(0.08, 0.07, 2.7);
+    disposablesGeo.push(sideSkirtTrimGeo);
+    const sideSkirtTrimMat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      emissive: colorHex,
+      emissiveIntensity: 1.8,
+      roughness: 0.22,
+      metalness: 0.35,
+      toneMapped: false
+    });
+    disposablesMat.push(sideSkirtTrimMat);
+    for (const sx of [-1.08, 1.08]) {
+      const trimStrip = new THREE.Mesh(sideSkirtTrimGeo, sideSkirtTrimMat);
+      trimStrip.position.set(sx, 0.24, 0.05);
+      trimStrip.castShadow = false;
+      trimStrip.receiveShadow = false;
+      bodyGroup.add(trimStrip);
+    }
+
     // 13. Dual-core Nitro afterburner cones (outer amber + inner bright cyan core)
     const outerFlameGeo = new THREE.ConeGeometry(0.20, 1.38, 10);
     outerFlameGeo.rotateX(-Math.PI / 2);
@@ -721,6 +895,7 @@ export class CarFactory {
       frontWheelPivots: [flPivot, frPivot],
       wheels,
       tailLightMat,
+      tailPoolMat,
       flameMeshes: [flameL, flameR],
       flameCoreMeshes: [flameCoreL, flameCoreR],
       underglowMat,
@@ -858,7 +1033,13 @@ export class CarFactory {
       isBraking ||
       (prevSpeed !== undefined && prevSpeed - state.speed > Math.max(0.35, 12 * dt));
     prevCarSpeeds.set(inst, state.speed);
-    inst.tailLightMat.emissiveIntensity = isDecelerating || state.drifting ? 2.8 : 0.9;
+    const tailActive = isDecelerating || state.drifting;
+    inst.tailLightMat.emissiveIntensity = tailActive ? 2.8 : 0.9;
+    if (inst.tailPoolMat) {
+      const targetPoolOpacity = tailActive ? 0.62 : 0.24;
+      const poolLerpAlpha = Math.min(1, dt * 12);
+      inst.tailPoolMat.opacity += (targetPoolOpacity - inst.tailPoolMat.opacity) * poolLerpAlpha;
+    }
 
     // Dual-core Nitro afterburners (outer cyan/amber + inner white-hot core flicker)
     const nowSec = performance.now() * 0.001;
@@ -951,5 +1132,19 @@ export class CarFactory {
     this.sharedWheelMat.dispose();
     this.sharedRimGeo.dispose();
     this.sharedRimMat.dispose();
+    if (this.headlightTex) {
+      this.headlightTex.dispose();
+      this.headlightTex = null;
+    }
+    if (this.taillightPoolTex) {
+      this.taillightPoolTex.dispose();
+      this.taillightPoolTex = null;
+    }
+    if (this.powerUpBadgeTextures) {
+      for (const tex of Object.values(this.powerUpBadgeTextures)) {
+        tex.dispose();
+      }
+      this.powerUpBadgeTextures = null;
+    }
   }
 }
