@@ -1,0 +1,165 @@
+import './styles.css';
+import type { LobbyState, QualityPreset } from '@apexline/shared';
+import { GameScene } from './engine/GameScene.js';
+import { SocketClient, getApiBaseUrl } from './net/socketClient.js';
+import { LobbyView, type NetworkInfo } from './ui/LobbyView.js';
+import { RaceHud } from './ui/RaceHud.js';
+
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const uiRoot = document.getElementById('app-ui') as HTMLDivElement;
+
+const gameScene = new GameScene(canvas);
+const socket = new SocketClient();
+
+let currentLobby: LobbyState | null = null;
+let localSlot = 0;
+let roomCreatedRequested = false;
+
+const showToast = (message: string) => {
+  const existing = document.querySelector('.error-toast');
+  if (existing) existing.remove();
+  const el = document.createElement('div');
+  el.className = 'error-toast';
+  el.textContent = message;
+  document.body.appendChild(el);
+  window.setTimeout(() => el.remove(), 3500);
+};
+
+const handleQuality = (q: QualityPreset) => {
+  gameScene.setQuality(q);
+  lobbyView.setQuality(q);
+  raceHud.setQuality(q);
+};
+
+const lobbyView = new LobbyView({
+  onCreateRoom: () => {
+    socket.clearSession();
+    socket.send({ type: 'create_room' });
+  },
+  onJoinRoom: (code) => {
+    socket.clearSession();
+    socket.send({ type: 'join_room', roomCode: code });
+  },
+  onSelectTrack: (trackId) => socket.send({ type: 'select_track', trackId }),
+  onSetLaps: (totalLaps) => socket.send({ type: 'set_laps', totalLaps }),
+  onAddBot: () => socket.send({ type: 'add_bot' }),
+  onRemoveBot: () => socket.send({ type: 'remove_bot' }),
+  onStartRace: () => socket.send({ type: 'start_race' }),
+  onQualityChange: handleQuality
+});
+
+const raceHud = new RaceHud({
+  onQualityChange: handleQuality,
+  onReturnToLobby: () => socket.send({ type: 'return_to_lobby' }),
+  onRaceAgain: () => socket.send({ type: 'start_race' })
+});
+
+function showView(mode: 'lobby' | 'race'): void {
+  uiRoot.innerHTML = '';
+  uiRoot.appendChild(mode === 'lobby' ? lobbyView.el : raceHud.el);
+}
+
+showView('lobby');
+
+// Fetch network info so QR uses LAN IP locally and wakes cloud backend if needed
+fetch(`${getApiBaseUrl()}/api/network-info`)
+  .then((r) => r.json())
+  .then((info: NetworkInfo) => {
+    lobbyView.setNetworkInfo(info);
+  })
+  .catch(() => {
+    // ignore
+  });
+
+socket.onStatus((status) => {
+  lobbyView.setTelemetry(status, socket.pingMs, gameScene.rendererMgr.fps);
+  if (status === 'connected' && !currentLobby && !roomCreatedRequested) {
+    // Wait briefly for reconnect or auto-create a fresh room
+    if (!sessionStorage.getItem('apexline_token')) {
+      roomCreatedRequested = true;
+      const urlParams = new URLSearchParams(window.location.search);
+      const joinCode = urlParams.get('room');
+      if (joinCode) {
+        socket.send({ type: 'join_room', roomCode: joinCode.toUpperCase() });
+      } else {
+        socket.send({ type: 'create_room' });
+      }
+    }
+  }
+});
+
+window.setInterval(() => {
+  lobbyView.setTelemetry('connected', socket.pingMs, gameScene.rendererMgr.fps);
+}, 1000);
+
+gameScene.onSendInput = (input) => {
+  socket.send({ type: 'input', input });
+};
+
+gameScene.onLocalTelemetry = (car, usingPhone) => {
+  raceHud.updateTelemetry(
+    car,
+    usingPhone,
+    gameScene.rendererMgr.fps,
+    socket.pingMs,
+    gameScene.trackData,
+    gameScene.getActiveVehiclesForMinimap()
+  );
+};
+
+socket.onMessage((msg) => {
+  switch (msg.type) {
+    case 'room_joined':
+      localSlot = msg.slot;
+      currentLobby = msg.lobby;
+      gameScene.syncLobby(msg.lobby, localSlot);
+      lobbyView.updateLobby(msg.lobby, localSlot);
+      raceHud.configureLobby(msg.lobby, localSlot);
+      if (msg.lobby.phase === 'lobby') showView('lobby');
+      break;
+
+    case 'lobby_state':
+      currentLobby = msg.lobby;
+      gameScene.syncLobby(msg.lobby, localSlot);
+      lobbyView.updateLobby(msg.lobby, localSlot);
+      raceHud.configureLobby(msg.lobby, localSlot);
+      if (msg.lobby.phase === 'lobby') showView('lobby');
+      break;
+
+    case 'race_countdown':
+      showView('race');
+      if (currentLobby) raceHud.configureLobby(currentLobby, localSlot);
+      gameScene.onCountdown(msg.vehicles, msg.trackId, msg.totalLaps);
+      raceHud.setCountdown(msg.seconds);
+      if (msg.seconds === 0) gameScene.setRacingPhase();
+      break;
+
+    case 'race_state':
+      gameScene.onRaceState(msg.elapsedMs, msg.vehicles, msg.powerUps, msg.projectiles);
+      break;
+
+    case 'race_event':
+      gameScene.onRaceEvent(msg.event);
+      raceHud.showEvent(msg.event, localSlot);
+      break;
+
+    case 'race_finished':
+      gameScene.setFinishedPhase();
+      raceHud.showFinished(msg.standings);
+      break;
+
+    case 'input_echo':
+      gameScene.onPhoneInputEcho(msg.slot, msg.input);
+      break;
+
+    case 'error':
+      showToast(msg.message);
+      if (msg.code === 'RECONNECT_FAILED' || msg.code === 'JOIN_FAILED') {
+        roomCreatedRequested = true;
+        socket.send({ type: 'create_room' });
+      }
+      break;
+  }
+});
+
+socket.connect();

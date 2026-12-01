@@ -1,0 +1,21 @@
+{
+  "buildCommand": "npm run build:vercel",
+  "outputDirectory": "dist-vercel",
+  "redirects": [
+    {
+      "source": "/controller",
+      "destination": "/controller/",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/controller/(.*)",
+      "destination": "/controller/index.html"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

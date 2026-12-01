@@ -1,0 +1,22 @@
+{
+  "name": "apexline-racing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "server",
+    "client",
+    "controller"
+  ],
+  "scripts": {
+    "build": "npm run build -w shared && npm run build -w server && npm run build -w client && npm run build -w controller",
+    "build:vercel": "npm run build -w shared && npm run build -w client && npm run build -w controller && node scripts/assemble-vercel.mjs",
+    "start": "node server/dist/index.js",
+    "dev:server": "npm run dev -w server",
+    "dev:client": "npm run dev -w client",
+    "dev:controller": "npm run dev -w controller",
+    "tunnel": "cloudflared tunnel --url http://localhost:3000",
+    "verify": "node scripts/verify-mvp.mjs"
+  }
+}

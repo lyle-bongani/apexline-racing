@@ -1,0 +1,7 @@
+node_modules/
+**/dist/
+dist-vercel/
+.vercel/
+.env
+.env.*
+*.log

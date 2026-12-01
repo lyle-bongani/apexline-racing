@@ -1,0 +1,109 @@
+import * as THREE from 'three';
+import type { QualityPreset } from '@apexline/shared';
+
+export class RendererManager {
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly scene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly ambientLight: THREE.HemisphereLight;
+  public readonly sunLight: THREE.DirectionalLight;
+  public quality: QualityPreset = 'medium';
+  public fps = 60;
+
+  private frames = 0;
+  private fpsAccum = 0;
+  private resizeObserver: ResizeObserver;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance'
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(64, window.innerWidth / Math.max(1, window.innerHeight), 0.3, 950);
+
+    this.ambientLight = new THREE.HemisphereLight('#d8e2ff', '#1b202a', 1.15);
+    this.scene.add(this.ambientLight);
+
+    this.sunLight = new THREE.DirectionalLight('#ffdcb3', 1.85);
+    this.sunLight.position.set(120, 140, -100);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 420;
+    const d = 140;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.applyQuality(this.quality);
+    this.resize();
+
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(document.body);
+  }
+
+  applyQuality(preset: QualityPreset): void {
+    this.quality = preset;
+    if (preset === 'low') {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
+      this.renderer.shadowMap.enabled = false;
+    } else if (preset === 'medium') {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.sunLight.shadow.mapSize.set(1024, 1024);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    } else {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.sunLight.shadow.mapSize.set(2048, 2048);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+    this.resize();
+  }
+
+  resize(): void {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  }
+
+  updateSunFollow(x: number, z: number): void {
+    this.sunLight.target.position.set(x, 0, z);
+    this.sunLight.position.set(x + 95, 130, z - 85);
+  }
+
+  render(dt: number): void {
+    this.frames += 1;
+    this.fpsAccum += dt;
+    if (this.fpsAccum >= 0.5) {
+      this.fps = Math.round(this.frames / this.fpsAccum);
+      this.frames = 0;
+      this.fpsAccum = 0;
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  dispose(): void {
+    this.resizeObserver.disconnect();
+    this.renderer.dispose();
+  }
+}
