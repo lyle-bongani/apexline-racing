@@ -37,6 +37,13 @@ const TRACK_META: Record<TrackId, TrackCardMeta> = {
   }
 };
 
+// Key art per track (generated in Google Flow; files in client/public/art/)
+const TRACK_ART: Partial<Record<TrackId, string>> = {
+  'sunset-circuit': 'keyart-sunset',
+  'apex-switchback': 'keyart-canyon',
+  'neon-gridway': 'keyart-night'
+};
+
 const DEFAULT_TRACK_META: TrackCardMeta = {
   accent: '#F4944E',
   horizonGradient: 'linear-gradient(90deg, #F4944E 0%, #613A6C 100%)',
@@ -345,7 +352,7 @@ export class LobbyView {
                 type="button"
                 class="track-card ${selected ? 'selected' : ''}"
                 data-track="${t.id}"
-                style="--track-accent:${meta.accent};--track-glow:${meta.glow};"
+                style="--track-accent:${meta.accent};--track-glow:${meta.glow};--track-art:url('/art/${TRACK_ART[t.id] ?? 'keyart-sunset'}.webp');"
                 ${isHost ? '' : 'disabled'}
               >
                 <span class="track-card-accent" aria-hidden="true" style="background:${meta.horizonGradient};"></span>

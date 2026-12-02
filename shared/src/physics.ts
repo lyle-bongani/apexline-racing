@@ -8,8 +8,9 @@ import {
 export const FIXED_DT = 1 / 60;
 export const CAR_HALF_WIDTH = 1.15;
 export const CAR_COLLISION_RADIUS = 1.75;
-export const MAX_SPEED = 78;
-export const BOOST_MAX_SPEED = 108;
+// Readable arcade pace: ~198 km/h top, ~252 km/h on boost (was 281 / 389 km/h)
+export const MAX_SPEED = 55;
+export const BOOST_MAX_SPEED = 70;
 export const GRAVITY = 28;
 
 export function createInitialVehicleState(
@@ -167,19 +168,21 @@ export function stepVehiclePhysics(
   const effectiveThrottle = brakeInput > 0.25 && !isDrifting ? 0 : autoGas ? Math.max(1, throttleInput) : throttleInput;
 
   if (car.grounded) {
+    const preEngineVel = forwardVel;
     if (car.boosting) {
-      const boostAccel = (boostPadActive ? 92 : 76) * speedScale;
+      const boostAccel = (boostPadActive ? 46 : 36) * speedScale;
       forwardVel += boostAccel * dt;
     } else if (isDrifting && !car.finished) {
       const driftFloor = MAX_SPEED * 0.78 * stunSpeedCap * speedScale;
       if (forwardVel > driftFloor) {
         forwardVel = Math.max(driftFloor, forwardVel - 4 * dt);
       } else {
-        forwardVel += 26 * speedScale * dt;
+        forwardVel += 18 * speedScale * dt;
       }
     } else if (effectiveThrottle > 0 && !car.finished) {
-      const accelCurve = 58 * (1 - Math.min(0.68, Math.max(0, forwardVel) / Math.max(1, topSpeed)));
-      forwardVel += effectiveThrottle * Math.max(18, accelCurve) * speedScale * dt;
+      // 0-100 km/h ≈ 1.6s, near top speed after ~5-6s
+      const accelCurve = 24 * (1 - Math.min(0.68, Math.max(0, forwardVel) / Math.max(1, topSpeed)));
+      forwardVel += effectiveThrottle * Math.max(9, accelCurve) * speedScale * dt;
     }
 
     if (brakeInput > 0 && !isDrifting) {
@@ -196,9 +199,11 @@ export function stepVehiclePhysics(
       forwardVel *= Math.exp(-0.9 * dt);
     }
 
-    // Clamp top speed smoothly
+    // Clamp top speed: engine/boost can never push past the cap (previously the smooth clamp
+    // fought the accel and settled ~9 m/s above it); excess speed (boost ending, downhill) eases off.
     if (forwardVel > topSpeed) {
-      forwardVel += (topSpeed - forwardVel) * Math.min(1, dt * 5.0);
+      const capped = Math.min(forwardVel, Math.max(topSpeed, preEngineVel));
+      forwardVel = capped + (topSpeed - capped) * Math.min(1, dt * 5.0);
     }
 
     // Lateral grip (crisp normal grip, controlled arcade drift)

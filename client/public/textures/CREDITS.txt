@@ -1,0 +1,3 @@
+﻿Poly Haven assets (CC0 1.0, https://polyhaven.com/license):
+hdri/sunset-circuit.hdr = venice_sunset; hdri/apex-switchback.hdr = goegap_road; hdri/neon-gridway.hdr = shanghai_bund
+textures/asphalt = asphalt_02; textures/rock = rock_face_03; textures/grass = aerial_grass_rock; textures/sand = coast_sand_rocks_02

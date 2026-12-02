@@ -1,0 +1,5 @@
+﻿Car models (CC BY 4.0 - credit required, https://creativecommons.org/licenses/by/4.0/):
+- cheetah.glb  = "Generic Supercar Cheetah" by mk2design (https://sketchfab.com/mk2design)
+- azura.glb    = "Generic Coupe Azura" by mk2design (https://sketchfab.com/mk2design)
+- toyama.glb   = "Generic Toyama XR Sedan" by mk2design (https://sketchfab.com/mk2design)
+- polizia.glb  = "Generic Supercar Cheetah Polizia" by mk2design (https://sketchfab.com/mk2design)

@@ -230,6 +230,8 @@ export class PerfMonitor {
     this.sparklineCursor = (this.sparklineCursor + 1) % SPARKLINE_LEN;
     if (this.sparklineCount < SPARKLINE_LEN) this.sparklineCount += 1;
 
+    // RendererManager sets info.autoReset=false and resets once per frame, so these are whole-frame
+    // totals (scene + post passes) rather than just the last fullscreen quad (which used to read 1/1).
     const info = this.renderer.info.render;
     this.lastDrawCalls = info.calls;
     this.lastTriangles = info.triangles;
@@ -338,7 +340,7 @@ export class PerfMonitor {
     }
     if (avgFps < 35 && avgGpuWaitMs > avgFrameMs * 0.55) {
       diagnosis.push(
-        `GPU fill-rate / driver wait (${avgGpuWaitMs.toFixed(1)}ms/frame at ${this.lastWidth}x${this.lastHeight}) is the primary bottleneck — try LOW quality.`
+        `GPU fill-rate / driver wait (${avgGpuWaitMs.toFixed(1)}ms/frame at ${this.lastWidth}x${this.lastHeight}, render scale ${this.lastDpr.toFixed(2)}) is the primary bottleneck — try LOW quality.`
       );
     }
     if (avgSpeedLinesMs > 3.5) {

@@ -185,6 +185,11 @@ export class GameScene {
     this.rendererMgr.scene.fog = new THREE.FogExp2(theme.fogHex, theme.fogDensity);
     this.rendererMgr.ambientLight.color.set(theme.ambientHex);
     this.rendererMgr.sunLight.color.set(theme.sunHex);
+    // Real photographed sky + image-based lighting per track (CC0 Poly Haven HDRIs);
+    // silently falls back to the procedural sky colour if the file is missing.
+    if (this.rendererMgr.quality !== 'low') {
+      void this.rendererMgr.setEnvironmentHDR(`/hdri/${trackId}.hdr`, { background: true });
+    }
 
     this.trackBuilder = new TrackBuilder(this.trackData, this.rendererMgr.quality);
     this.rendererMgr.scene.add(this.trackBuilder.group);
@@ -877,11 +882,17 @@ export class GameScene {
       this.perf.recordFrame(rawFrameMs, physicsMs, renderMs, speedLinesMs, hudMs, audioMs, speedKmh);
     }
 
-    // Gentle Auto-FPS Watchdog during active racing
+    // Gentle Auto-FPS Watchdog during active racing.
+    // Dynamic resolution absorbs GPU load first; only drop a preset once render scale is exhausted
+    // (or the frame rate is catastrophically low for several seconds).
     if (this.phase === 'racing' && this.rendererMgr.quality !== 'low') {
-      if (this.rendererMgr.fps < 25) {
+      const fps = this.rendererMgr.fps;
+      const scaleExhausted = this.rendererMgr.isRenderScaleAtMin();
+      const starving = scaleExhausted && fps < 40;
+      const severe = fps < 20;
+      if (starving || severe) {
         this.lowFpsTimer += dt;
-        if (this.lowFpsTimer >= 3.5) {
+        if (this.lowFpsTimer >= (severe ? 5 : 6)) {
           this.lowFpsTimer = 0;
           const nextQuality: QualityPreset = this.rendererMgr.quality === 'high' ? 'medium' : 'low';
           this.setQuality(nextQuality);

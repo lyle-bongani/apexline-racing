@@ -21,7 +21,7 @@ export interface RaceHudCallbacks {
 
 const SPEED_ARC_LEN = 276.46;
 const RPM_ARC_LEN = 226.19;
-const MAX_GAUGE_KMH = 360;
+const MAX_GAUGE_KMH = 260;
 const NITRO_SEGMENT_COUNT = 10;
 const LADDER_MAX_ROWS = 6;
 const MIRROR_MAX_DOTS = 6;
@@ -60,12 +60,12 @@ function compareCarsByRank(a: VehicleNetState, b: VehicleNetState): number {
 }
 
 const GEAR_BANDS: ReadonlyArray<readonly [number, number]> = [
-  [0, 58],
-  [58, 112],
-  [112, 168],
-  [168, 224],
-  [224, 282],
-  [282, 380]
+  [0, 45],
+  [45, 85],
+  [85, 125],
+  [125, 165],
+  [165, 205],
+  [205, 270]
 ];
 
 const SVG_SOUND_ON =
@@ -1095,7 +1095,7 @@ export class RaceHud {
       this.gearEl.classList.toggle('redline', isRedline);
     }
 
-    const isCardRedline = kmh >= 265 || isRedline;
+    const isCardRedline = kmh >= 225 || isRedline;
     if (isCardRedline !== this.lastCardRedline) {
       this.lastCardRedline = isCardRedline;
       this.speedoCardEl.classList.toggle('redline', isCardRedline);
